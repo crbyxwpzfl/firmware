@@ -32,6 +32,9 @@ jobs:
       - name: Setup native build environment
         uses: ./.github/actions/setup-native
 
+      - name: Python tools for TESSA (T9 dictionary generator)
+        run: pip install -r tools/tessa/requirements.txt
+
       # The agent's firewall does not allow the PlatformIO registry, so everything is fetched here (setup steps are not firewalled)
       - name: Pre-fetch and build rak3312_tessa
         run: |

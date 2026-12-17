@@ -131,15 +131,15 @@ After a send: clear the draft, append the message as own with ACK pending, then 
 4. **Ghosting policy:** FULL after about 20 FAST refreshes, or after 60 s idle with ≥ 5 FAST since the last FULL, and at boot.
 5. Optional later: windowed partial refresh (RAM window 0x44/0x45/0x4E/0x4F) or a custom fast LUT, but only if the measurements show a real gain.
 
-## 6. T9 design (milestone 6)
+## 6. T9 design (milestones M6a/M6b)
 
 1. **Keymap** (printed caps): 1 ABC · 2 DEF · 3 GHI · 4 JKL · 5 MNO · 6 PQRS · 7 TUV · 8 (8/0, no letters) · 9 WXYZ.
-2. **Dictionary generator** `tools/tessa/gen_t9_dict.py`: reads an English frequency-ranked word list, about 10–15k words (**check the license against the GPL-3.0 firmware**, e.g. SCOWL-based lists). It computes the digit code with the custom keymap, sorts by (code, frequency rank) and emits `t9_dict.h`: a packed word blob, a uint24 offset table and a code index, stored in flash with no RAM copy.
+2. **Dictionary generator** `tools/tessa/gen_t9_dict.py`: takes the top ~15k English words from **wordfreq 3.1.1** (`pip install -r tools/tessa/requirements.txt`). wordfreq's code is Apache-2.0 and its data is CC BY-SA 4.0, which is one-way compatible with GPL-3.0; attribution goes in `tools/tessa/T9_DICT_LICENSE.md`. It keeps words matching `^[a-z']+$` and ignores apostrophes for the digit code (`dont` → don't). It computes the digit code with the custom keymap, sorts by (code, frequency rank) and emits a committed `t9_dict.h`: a packed word blob plus a compact index, stored in flash with no RAM copy.
    - Exact matches come from a binary search on the code. Completions come from the contiguous range of codes with that prefix, top K by rank.
    - **Size budget:** about 300 KB is free in the app slot (0x250000; current build 2.11 MB). Excluding the classic Screen should free more; measure in M0. If it doesn't fit, flash a raw blob at 0x400000 (12 MB unused) via esptool-js and read it with `esp_flash_read`/mmap. That needs no clean install.
 3. **Suggestion list:** `[typed digits]` (default) → exact matches → completions → user-dictionary hits (boosted) → `del` → `exit`.
    Case: dictionary words are lowercase. At the start of a message or after `.?!`, the top suggestion is offered capitalised and the lowercase form follows. Proper nouns stay as stored.
-4. **Draft as tokens:** `vector<Token{text, digits}>`. `del` with pending digits drops the pending input. With nothing pending, it removes the last token and **reopens its suggestion list** with the old word highlighted (concept §T9). Tokens without letters, from the picker or canned messages, are removed without reopening.
+4. **Draft as tokens:** committed `Token{text, digits}`s plus at most one **active** token (pending digits, or a reopened word). `del` deletes the active token. If there is no active token, it deletes the last committed one. In both cases the token before it becomes active again: its suggestion overlay reopens with that word highlighted (concept: "the predictive suggestion overlay of the previous word opens again"). So repeated `del` clears the whole field. Tokens without a digit code (punctuation, picker text, canned messages) reopen with the list `[that text, del, exit]`. Committing re-adds the automatic space.
 5. **8/0:** a digit sequence containing 8 cannot match words. Suggestions are the typed digits (default), then all 8→0 variants, ordered by number of zeros (descending) then lexically, capped at 8.
    Examples: `8` → **8**, 0 · `88` → **88**, 00, 08, 80 · `18` → **18**, 10.
 6. **Learn words:** words entered with the basic picker that are not in the dictionary go to `/tessa/userdict.txt` in LittleFS (cap 500, LRU). They are loaded into PSRAM at boot and searched together with the main dictionary.
@@ -154,7 +154,8 @@ After a send: clear the draft, append the message as own with ACK pending, then 
 | **M3** Responsiveness | §5 tuning, frame diff, ghosting policy | Wheel scrolling feels fluid, no lost inputs during refresh |
 | **M4** Canned messages | B2 from BROWSE → CANNED (`NicheGraphics::CannedMessageStore`, which already handles the app's admin updates) | Canned message set in the app can be sent with 2 × B2 + WP |
 | **M5** Special characters | SPECIAL overlay (`? ! @ # $ % & * ( ) - + = / : ; ' " _`) | – |
-| **M6** T9 | §6 + host unit tests (engine, 8/0, token delete, case) | Typing English sentences with keypad + wheel |
+| **M6a** T9 engine | §6 as pure logic: generator + `t9_dict.h`, lookup, 8/0, token draft, user dictionary, host unit tests. Runs **in parallel** with M0/M1 (only new files). | Host tests green, dictionary size reported |
+| **M6b** T9 integration | T9 state in the Controller and overlay (§4 T9 rows), learn words from the picker, user-dictionary persistence. **Needs M1 + M6a merged.** | Typing English sentences with keypad + wheel |
 | **M7** Polish | Final logo art, spacing and fonts, optional timestamps, tuning of the scroll/overlay start positions | – |
 
 ## 8. Testing
@@ -172,7 +173,7 @@ After a send: clear the draft, append the message as own with ACK pending, then 
 | Power cut by the slide switch | Debounced write-on-change. LittleFS wear levelling; writes only happen per message. |
 | FAST refresh slower than in `input_test` | §5.3: measure, tune the polling, or port the GxEPD2 sequence |
 | Keypad rotation mapping | Verify in M0 with the event log (table below) |
-| Dictionary license | Choose a GPL-compatible list before M6 |
+| Dictionary license | wordfreq data is CC BY-SA 4.0 (one-way compatible with GPL-3.0); keep the attribution file |
 | Meshtastic I2C scan still detects the RAK14004 (`kb_model`) | Harmless: kbI2cBase is excluded with InputBroker. Check in M0 that no other module polls 0x5F. |
 
 ### Keypad mapping to verify in M0
