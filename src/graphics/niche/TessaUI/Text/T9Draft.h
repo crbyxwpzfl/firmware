@@ -29,6 +29,7 @@ class T9Draft
     bool pressKey(char digit);
     bool commit(const Suggestion &suggestion);
     bool insertRaw(const std::string &text);
+    bool popChar();
     DeleteResult del(const T9Engine &engine, Context context = {});
     std::string text() const;
     size_t utf8Bytes() const;

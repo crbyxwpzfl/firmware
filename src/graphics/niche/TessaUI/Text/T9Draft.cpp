@@ -73,6 +73,25 @@ bool T9Draft::insertRaw(const std::string &value)
     return true;
 }
 
+// Single-character delete for the basic letter picker: the edited token becomes raw text
+bool T9Draft::popChar()
+{
+    if (!activeSet)
+        reopenPreviousToken();
+    if (!activeSet)
+        return false;
+    if (active.spaceAfter)
+        active.spaceAfter = false;
+    else if (!active.text.empty())
+        active.text.pop_back();
+    active.digits.clear();
+    if (active.text.empty() && !active.spaceAfter) {
+        active = {};
+        activeSet = false;
+    }
+    return true;
+}
+
 T9Draft::DeleteResult T9Draft::del(const T9Engine &engine, Context context)
 {
     if (activeSet) {

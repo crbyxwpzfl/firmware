@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../Text/T9Draft.h"
+#include "../Text/T9Engine.h"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -8,7 +10,9 @@
 namespace TessaUI
 {
 
-enum class ScreenState : uint8_t { BROWSE, EDIT, PICK_LETTER };
+namespace t9 = NicheGraphics::TessaUI::T9;
+
+enum class ScreenState : uint8_t { BROWSE, EDIT, PICK_LETTER, T9 };
 enum class InputKind : uint8_t { WHEEL, WHEEL_PRESS, BUTTON2, KEYPAD };
 
 struct Input {
@@ -47,82 +51,212 @@ class Controller
     size_t channel() const { return selectedChannel; }
     size_t scroll() const { return scrollOffset; }
     size_t pickerIndex() const { return selectedEntry; }
-    const std::string &draft() const { return text; }
-    void setDraft(const std::string &value) { text = value; }
+    std::string draft() const { return text.text(); }
+    void setDraft(const std::string &value)
+    {
+        text = t9::T9Draft();
+        text.insertRaw(value);
+    }
     void setScroll(size_t value) { scrollOffset = value; }
     void setChannelCount(size_t value) { channelCount = value; }
     void setChannel(size_t value) { selectedChannel = value; }
+    void setEngine(const t9::T9Engine *value) { engine = value; }
+
+    const std::vector<t9::Suggestion> &suggestions() const { return suggestionList; }
+    size_t suggestionIndex() const { return selectedSuggestion; }
+    std::string pendingDigits() const { return text.hasActiveToken() ? text.activeToken().digits : std::string(); }
+
+    // Text to send: the draft without the automatic trailing space
+    std::string messageText() const
+    {
+        std::string value = text.text();
+        while (!value.empty() && value.back() == ' ')
+            value.pop_back();
+        return value;
+    }
+
+    // Words typed with the letter picker (raw tokens), candidates for the user dictionary
+    std::vector<std::string> pickerWords() const
+    {
+        std::vector<std::string> words;
+        auto split = [&words](const std::string &value) {
+            std::string word;
+            for (char c : value) {
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '\'') {
+                    word.push_back(c);
+                } else if (!word.empty()) {
+                    words.push_back(word);
+                    word.clear();
+                }
+            }
+            if (!word.empty())
+                words.push_back(word);
+        };
+        for (const auto &token : text.committedTokens())
+            if (token.digits.empty())
+                split(token.text);
+        if (text.hasActiveToken() && text.activeToken().digits.empty())
+            split(text.activeToken().text);
+        return words;
+    }
 
     Action handle(const Input &input, bool hasMessages = false)
     {
-        Action action;
-        if (input.kind == InputKind::BUTTON2 && currentState == ScreenState::BROWSE) {
-            currentState = ScreenState::EDIT;
-            action.dirty = true;
-            return action;
+        switch (currentState) {
+        case ScreenState::BROWSE:
+            return handleBrowse(input, hasMessages);
+        case ScreenState::EDIT:
+            return handleEdit(input);
+        case ScreenState::PICK_LETTER:
+            return handlePicker(input);
+        case ScreenState::T9:
+            return handleT9(input);
         }
-        if (currentState == ScreenState::BROWSE) {
-            if (input.kind == InputKind::WHEEL) {
-                if (hasMessages && input.value)
-                    scrollOffset = input.value < 0 && scrollOffset ? scrollOffset - 1 : scrollOffset + (input.value > 0);
-                action.dirty = input.value != 0;
-            } else if (input.kind == InputKind::KEYPAD) {
-                if (input.value == 8) {
-                    currentState = ScreenState::EDIT;
-                    action.dirty = true;
-                } else if ((input.value == 4 || input.value == 6) && channelCount) {
-                    selectedChannel = input.value == 4 ? (selectedChannel + channelCount - 1) % channelCount
-                                                       : (selectedChannel + 1) % channelCount;
-                    scrollOffset = 0;
-                    action.dirty = true;
-                }
-            }
-            return action;
-        }
-
-        if (currentState == ScreenState::EDIT) {
-            if (input.kind == InputKind::WHEEL || input.kind == InputKind::WHEEL_PRESS) {
-                currentState = ScreenState::PICK_LETTER;
-                selectedEntry = 0;
-                if (input.kind == InputKind::WHEEL)
-                    movePicker(input.value);
-                action.dirty = true;
-            } else if (input.kind == InputKind::BUTTON2) {
-                action.send = !text.empty();
-                action.dirty = action.send;
-            } else if (input.kind == InputKind::KEYPAD && input.value == 2) {
-                currentState = ScreenState::BROWSE;
-                action.dirty = true;
-            }
-            return action;
-        }
-
-        if (input.kind == InputKind::WHEEL) {
-            movePicker(input.value);
-            action.dirty = input.value != 0;
-        } else if (input.kind == InputKind::WHEEL_PRESS || (input.kind == InputKind::KEYPAD && input.value == 5)) {
-            action = applyPickerEntry();
-        } else if (input.kind == InputKind::BUTTON2) {
-            action.send = !text.empty();
-            action.dirty = action.send;
-        } else if (input.kind == InputKind::KEYPAD && input.value == 2) {
-            currentState = ScreenState::BROWSE;
-            action.dirty = true;
-        } else if (input.kind == InputKind::KEYPAD && input.value == 8) {
-            currentState = ScreenState::EDIT;
-            action.dirty = true;
-        }
-        return action;
+        return {};
     }
 
     void sent()
     {
-        text.clear();
+        text = t9::T9Draft();
+        suggestionList.clear();
         currentState = ScreenState::BROWSE;
         scrollOffset = 0;
     }
 
   private:
+    Action handleBrowse(const Input &input, bool hasMessages)
+    {
+        Action action;
+        if (input.kind == InputKind::BUTTON2) {
+            currentState = ScreenState::EDIT;
+            action.dirty = true;
+        } else if (input.kind == InputKind::WHEEL) {
+            if (hasMessages && input.value)
+                scrollOffset = input.value < 0 && scrollOffset ? scrollOffset - 1 : scrollOffset + (input.value > 0);
+            action.dirty = input.value != 0;
+        } else if (input.kind == InputKind::KEYPAD) {
+            if (input.value == 8) {
+                currentState = ScreenState::EDIT;
+                action.dirty = true;
+            } else if ((input.value == 4 || input.value == 6) && channelCount) {
+                selectedChannel = input.value == 4 ? (selectedChannel + channelCount - 1) % channelCount
+                                                   : (selectedChannel + 1) % channelCount;
+                scrollOffset = 0;
+                action.dirty = true;
+            }
+        }
+        return action;
+    }
+
+    // Input field focused, no overlay: keys start T9, the wheel opens the letter picker
+    Action handleEdit(const Input &input)
+    {
+        Action action;
+        if (input.kind == InputKind::KEYPAD) {
+            action.dirty = pressDigit(input.value);
+        } else if (input.kind == InputKind::WHEEL || input.kind == InputKind::WHEEL_PRESS) {
+            currentState = ScreenState::PICK_LETTER;
+            selectedEntry = 0;
+            if (input.kind == InputKind::WHEEL)
+                movePicker(input.value);
+            action.dirty = true;
+        } else if (input.kind == InputKind::BUTTON2) {
+            action.send = !messageText().empty();
+            action.dirty = action.send;
+        }
+        return action;
+    }
+
+    Action handlePicker(const Input &input)
+    {
+        Action action;
+        if (input.kind == InputKind::WHEEL) {
+            movePicker(input.value);
+            action.dirty = input.value != 0;
+        } else if (input.kind == InputKind::WHEEL_PRESS || (input.kind == InputKind::KEYPAD && input.value == 5)) {
+            action = applyPickerEntry();
+        } else if (input.kind == InputKind::KEYPAD) {
+            action.dirty = pressDigit(input.value);
+        } else if (input.kind == InputKind::BUTTON2) {
+            action.send = !messageText().empty();
+            action.dirty = action.send;
+        }
+        return action;
+    }
+
+    Action handleT9(const Input &input)
+    {
+        Action action;
+        if (input.kind == InputKind::KEYPAD) {
+            action.dirty = pressDigit(input.value);
+        } else if (input.kind == InputKind::WHEEL && !suggestionList.empty()) {
+            const size_t count = suggestionList.size();
+            selectedSuggestion = input.value > 0 ? (selectedSuggestion + 1) % count : (selectedSuggestion + count - 1) % count;
+            action.dirty = input.value != 0;
+        } else if (input.kind == InputKind::WHEEL_PRESS) {
+            applySuggestion();
+            action.dirty = true;
+        } else if (input.kind == InputKind::BUTTON2) {
+            if (!suggestionList.empty()) {
+                t9::Suggestion choice = suggestionList[selectedSuggestion];
+                if (choice.kind == t9::SuggestionKind::DEL || choice.kind == t9::SuggestionKind::EXIT)
+                    choice = suggestionList.front();
+                text.commit(choice);
+            }
+            suggestionList.clear();
+            currentState = ScreenState::EDIT;
+            action.send = !messageText().empty();
+            action.dirty = true;
+        }
+        return action;
+    }
+
+    bool pressDigit(int8_t key)
+    {
+        if (!engine || key < 1 || key > 9 || !text.pressKey(static_cast<char>('0' + key)))
+            return false;
+        suggestionList = engine->suggest(text.activeToken().digits, {text.sentenceStart()});
+        selectedSuggestion = 0;
+        currentState = ScreenState::T9;
+        return true;
+    }
+
+    void applySuggestion()
+    {
+        if (suggestionList.empty()) {
+            currentState = ScreenState::EDIT;
+            return;
+        }
+        const t9::Suggestion choice = suggestionList[selectedSuggestion];
+        if (choice.kind == t9::SuggestionKind::DEL) {
+            auto result = text.del(*engine, {text.sentenceStart()});
+            if (text.hasActiveToken() && !result.suggestions.empty()) {
+                suggestionList = result.suggestions;
+                selectedSuggestion = result.highlightedIndex < suggestionList.size() ? result.highlightedIndex : 0;
+            } else {
+                suggestionList.clear();
+                currentState = ScreenState::EDIT;
+            }
+        } else if (choice.kind == t9::SuggestionKind::EXIT) {
+            settleActive();
+            suggestionList.clear();
+            currentState = ScreenState::BROWSE;
+        } else if (text.commit(choice)) {
+            suggestionList.clear();
+            currentState = ScreenState::EDIT;
+        }
+    }
+
+    // Leaving the field with a pending digit token keeps the shown word
+    void settleActive()
+    {
+        if (!text.hasActiveToken() || text.activeToken().digits.empty())
+            return;
+        const auto &active = text.activeToken();
+        const t9::Suggestion keep{active.text, active.text == active.digits ? t9::SuggestionKind::DIGITS : t9::SuggestionKind::WORD};
+        text.commit(keep);
+    }
+
     void movePicker(int direction)
     {
         const size_t count = letterPickerEntries().size();
@@ -137,13 +271,13 @@ class Controller
         const std::string &entry = letterPickerEntries()[selectedEntry];
         Action action{true, false, true, false};
         if (entry == "exit") {
+            settleActive();
             currentState = ScreenState::BROWSE;
             action.exitPicker = true;
         } else if (entry == "del") {
-            if (!text.empty())
-                text.pop_back();
+            text.popChar();
         } else {
-            text += entry;
+            text.insertRaw(entry);
         }
         // The highlight stays on the applied entry: neighbouring letters and repeated del need fewer detents
         if (!action.exitPicker)
@@ -156,7 +290,10 @@ class Controller
     size_t channelCount = 1;
     size_t scrollOffset = 0;
     size_t selectedEntry = 0;
-    std::string text;
+    t9::T9Draft text;
+    const t9::T9Engine *engine = nullptr;
+    std::vector<t9::Suggestion> suggestionList;
+    size_t selectedSuggestion = 0;
 };
 
 } // namespace TessaUI

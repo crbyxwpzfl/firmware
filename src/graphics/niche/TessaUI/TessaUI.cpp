@@ -38,6 +38,8 @@ void UI::begin()
     auto &ui = instance();
     ui.display.begin(&tessaSpi, PIN_EINK_DC, PIN_EINK_CS, PIN_EINK_BUSY, PIN_EINK_RES);
     ui.input.begin();
+    ui.userDict.load();
+    ui.controller.setEngine(&ui.engine);
     ui.controller.setChannelCount(1);
     ui.syncChannels();
     ui.lastStatusAt = millis();
@@ -93,7 +95,12 @@ void UI::handleInputs()
         }
         dirty |= action.dirty;
         if (action.send && controller.channel() < channelIndices.size()) {
-            if (TessaMeshModule::sendText(channelIndices[controller.channel()], controller.draft())) {
+            bool learned = false;
+            for (const auto &word : controller.pickerWords())
+                learned |= userDict.learn(word);
+            if (learned && !userDict.save())
+                LOG_WARN("[tessa] user dictionary save failed");
+            if (TessaMeshModule::sendText(channelIndices[controller.channel()], controller.messageText())) {
                 controller.sent();
                 dirty = true;
             }
@@ -176,9 +183,19 @@ void UI::drawInput()
 {
     drawBorder(Layout::Input.x, Layout::Input.y, Layout::Input.width, Layout::Input.height,
                controller.state() != ScreenState::BROWSE);
-    canvas.text(12, 273, controller.draft());
-    if (controller.state() == ScreenState::EDIT || controller.state() == ScreenState::PICK_LETTER) {
-        const int16_t x = static_cast<int16_t>(12 + canvas.measure(controller.draft()));
+    // Show the end of long drafts so the cursor stays visible
+    std::string shown = controller.draft();
+    constexpr size_t maxWidth = Layout::Input.width - 24;
+    bool trimmed = false;
+    while (!shown.empty() && canvas.measure((trimmed ? ".." : "") + shown) > maxWidth) {
+        shown.erase(0, 1);
+        trimmed = true;
+    }
+    if (trimmed)
+        shown = ".." + shown;
+    canvas.text(12, 273, shown);
+    if (controller.state() != ScreenState::BROWSE) {
+        const int16_t x = static_cast<int16_t>(12 + canvas.measure(shown));
         canvas.drawLine(x, 259, x, 286, Canvas::Black);
     }
 }
@@ -220,6 +237,49 @@ void UI::render()
     drawInput();
     drawInfo();
     drawPicker();
+    drawSuggestions();
+}
+
+// T9 overlay as in concept_fotos/T9_text_input.png: suggestion list above the input field, typed digits at the bottom
+void UI::drawSuggestions()
+{
+    if (controller.state() != ScreenState::T9)
+        return;
+    const auto &list = controller.suggestions();
+    if (list.empty())
+        return;
+    constexpr int16_t x = 14, width = 200, rowHeight = 23;
+    constexpr size_t rows = 7;
+    constexpr int16_t height = rowHeight * rows + 40;
+    constexpr int16_t y = Layout::Input.y + Layout::Input.height - height;
+    const size_t count = list.size();
+    const size_t selected = controller.suggestionIndex();
+    size_t first = selected > rows / 2 ? selected - rows / 2 : 0;
+    if (count > rows && first > count - rows)
+        first = count - rows;
+    if (count <= rows)
+        first = 0;
+    canvas.fillRoundRect(x, y, width, height, 8, Canvas::White);
+    canvas.drawRoundRect(x, y, width, height, 8, Canvas::Black);
+    canvas.drawRoundRect(x + 1, y + 1, width - 2, height - 2, 8, Canvas::Black);
+    for (size_t row = 0; row < rows && first + row < count; ++row) {
+        const size_t index = first + row;
+        const int16_t rowY = y + 5 + row * rowHeight;
+        if (index == selected)
+            canvas.drawRoundRect(x + 4, rowY, width - 20, rowHeight, 5, Canvas::Black);
+        const auto kind = list[index].kind;
+        const bool special = kind == t9::SuggestionKind::DEL || kind == t9::SuggestionKind::EXIT;
+        canvas.text(x + 12, rowY + 16, special ? "[" + list[index].text + "]" : list[index].text, kind == t9::SuggestionKind::DIGITS);
+    }
+    if (count > rows) {
+        const int16_t trackTop = y + 6, trackHeight = rowHeight * rows - 2;
+        canvas.fillDither(x + width - 12, trackTop, 4, trackHeight, 1);
+        const int16_t thumb = std::max<int16_t>(12, trackHeight * rows / count);
+        const int16_t travel = (trackHeight - thumb) * first / (count - rows);
+        canvas.fillRect(x + width - 13, trackTop + travel, 6, thumb, Canvas::Black);
+    }
+    canvas.drawLine(x + 6, y + rowHeight * rows + 10, x + width - 6, y + rowHeight * rows + 10, Canvas::Black);
+    canvas.text(x + 10, y + rowHeight * rows + 30, controller.pendingDigits(), true);
 }
 
 int32_t UI::runOnce()

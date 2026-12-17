@@ -2,6 +2,10 @@
 #include "graphics/niche/TessaUI/Display/RefreshScheduler.h"
 #include "graphics/niche/TessaUI/Input/Keymap.h"
 #include "graphics/niche/TessaUI/Text/TextUtil.h"
+// Native builds exclude src/graphics/niche/, so the T9 sources used by the Controller are compiled here
+#include "graphics/niche/TessaUI/Text/T9Draft.cpp"
+#include "graphics/niche/TessaUI/Text/T9Engine.cpp"
+#include "graphics/niche/TessaUI/Text/T9UserDict.cpp"
 #include <unity.h>
 
 using namespace TessaUI;
@@ -61,16 +65,17 @@ static void test_picker_wraps_and_wheel_press_applies()
     TEST_ASSERT_EQUAL_INT(static_cast<int>(ScreenState::BROWSE), static_cast<int>(controller.state()));
 }
 
-static void test_picker_vertical_keys_restore_focus()
+// With T9, keypad keys in the input field are digits: they start a T9 word instead of moving focus
+static void test_picker_keys_start_t9()
 {
+    t9::T9Engine engine;
     Controller controller;
+    controller.setEngine(&engine);
     controller.handle({InputKind::BUTTON2});
     controller.handle({InputKind::WHEEL_PRESS});
     controller.handle({InputKind::KEYPAD, 8});
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(ScreenState::EDIT), static_cast<int>(controller.state()));
-    controller.handle({InputKind::WHEEL_PRESS});
-    controller.handle({InputKind::KEYPAD, 2});
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(ScreenState::BROWSE), static_cast<int>(controller.state()));
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(ScreenState::T9), static_cast<int>(controller.state()));
+    TEST_ASSERT_EQUAL_STRING("8", controller.pendingDigits().c_str());
 }
 
 static void test_controller_channel_focus_and_send()
@@ -138,7 +143,7 @@ void setup()
     RUN_TEST(test_picker_contains_all_m1_entries_in_order);
     RUN_TEST(test_picker_apply_delete_and_exit);
     RUN_TEST(test_picker_wraps_and_wheel_press_applies);
-    RUN_TEST(test_picker_vertical_keys_restore_focus);
+    RUN_TEST(test_picker_keys_start_t9);
     RUN_TEST(test_controller_channel_focus_and_send);
     RUN_TEST(test_utf8_to_win1252);
     RUN_TEST(test_utf8_truncation_preserves_character_boundary);

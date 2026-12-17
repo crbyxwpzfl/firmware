@@ -7,6 +7,9 @@
 #include "Display/TessaDisplay.h"
 #include "Input/TessaInput.h"
 #include "Model/ChatStore.h"
+#include "Text/T9Engine.h"
+#include "Text/T9UserDict.h"
+#include "Text/T9UserDictStorageFS.h"
 #include "UI/Layout.h"
 #include "concurrency/OSThread.h"
 #include <array>
@@ -33,6 +36,7 @@ class UI : private concurrency::OSThread
     void drawMessages();
     void drawInput();
     void drawPicker();
+    void drawSuggestions();
     void drawInfo();
     void drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused);
     TessaDisplay display;
@@ -41,6 +45,9 @@ class UI : private concurrency::OSThread
     RefreshScheduler scheduler;
     ChatStore chat;
     Controller controller;
+    t9::T9UserDictStorageFS userDictStorage;
+    t9::T9UserDict userDict{&userDictStorage};
+    t9::T9Engine engine{&userDict};
     std::vector<ChannelIndex> channelIndices;
     std::array<uint8_t, Canvas::BufferSize> previousFrame{};
     uint32_t lastStatusAt = 0;
