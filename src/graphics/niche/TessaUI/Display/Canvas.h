@@ -21,7 +21,6 @@ class Canvas : public GFX_Root
     Canvas();
     void drawPixel(int16_t x, int16_t y, uint16_t color) override;
     void clear();
-    void fillDither(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t density);
     void text(int16_t x, int16_t baseline, const std::string &value, bool bold = false, bool small = false);
     void textWin1252(int16_t x, int16_t baseline, const std::string &value, bool bold = false, bool small = false);
     size_t measure(const std::string &value, bool small = false);

@@ -176,6 +176,18 @@ After a send: clear the draft, append the message as own with ACK pending, then 
 | Dictionary license | wordfreq data is CC BY-SA 4.0 (one-way compatible with GPL-3.0); keep the attribution file |
 | Meshtastic I2C scan still detects the RAK14004 (`kb_model`) | Harmless: kbI2cBase is excluded with InputBroker. Check in M0 that no other module polls 0x5F. |
 
+## 10. Changes after the first hardware test (2026-12-17)
+
+These override the earlier sections where they differ:
+- **Basic POC dropped**: only the T9 firmware continues. The letter picker stays: turn the wheel in the empty text field, pick letters/symbols for one word, `space` ends the word. While picking, no prediction runs; any keypad key starts T9.
+- **T9 default**: the most likely word is the default; it is shown inline in the text field at its final position and updates with every key. The typed digits are the entry directly above it. Without a word match, the digits are the default.
+- **Overlay**: anchored at the active word, sits above the text field, width follows the longest visible entry.
+- **Black and white only**: no dithering. Scrollbars are a 1 px line with a thick black thumb.
+- **Fonts**: 6 pt everywhere (sender in faux bold), padding inside message bubbles.
+- **Info box**: battery % and GPS only. The text field shows "send message to <channel>" while not active.
+- **Refresh policy**: FULL only at boot, when entering/leaving the text field, on channel change and after sending (and after a failed update). No FAST counter or timer.
+- **Idle/sleep**: the logo is shown after 1 min without input (the next input only wakes the UI) and before Meshtastic deep sleep.
+
 ### Keypad mapping (verified on hardware)
 The RAK14009 is rotated 90° right in the case: physical layout `K9 K5 K1 / K10 K6 K2 / K11 K7 K3`. The first guess (90° left) was 180° off: 3 registered as 7, and ▲/▼ were swapped.
 

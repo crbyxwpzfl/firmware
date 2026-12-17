@@ -10,6 +10,7 @@
 #include "gps/GPS.h"
 #include "mesh/Channels.h"
 #include "mesh/NodeDB.h"
+#include "sleep.h"
 #include "variant.h"
 #include <algorithm>
 #include <cstring>
@@ -45,6 +46,8 @@ void UI::begin()
     ui.lastStatusAt = millis();
     ui.lastFullAt = millis();
     ui.lastUiActivityAt = millis();
+    ui.lastInputAt = millis();
+    ui.deepSleepObserver.observe(&notifyDeepSleep);
     ui.dirty = true;
     ui.setIntervalFromNow(10);
 }
@@ -82,17 +85,31 @@ void UI::handleInputs()
 {
     Input event;
     while (input.next(event)) {
-        lastUiActivityAt = millis();
+        lastInputAt = millis();
+        lastUiActivityAt = lastInputAt;
+        if (idle) {
+            // The first input after the idle logo only wakes the UI
+            idle = false;
+            forceFull = true;
+            hasPreviousFrame = false;
+            dirty = true;
+            continue;
+        }
         const size_t oldChannel = controller.channel();
+        const bool wasBrowsing = controller.state() == ScreenState::BROWSE;
         const auto action = controller.handle(event, !chat.messages(channelIndices[oldChannel]).empty());
         if (event.kind == InputKind::WHEEL && controller.state() == ScreenState::BROWSE) {
             const size_t messageCount = chat.messages(channelIndices[controller.channel()]).size();
-            controller.setScroll(std::min(controller.scroll(), messageCount > 3 ? messageCount - 3 : 0));
+            controller.setScroll(std::min(controller.scroll(), messageCount ? messageCount - 1 : 0));
         }
         if (controller.channel() != oldChannel) {
             chat.markRead(channelIndices[controller.channel()]);
+            forceFull = true;
             dirty = true;
         }
+        // FULL refreshes only on bigger UI changes: entering/leaving the text field, channel change, send
+        if (wasBrowsing != (controller.state() == ScreenState::BROWSE))
+            forceFull = true;
         dirty |= action.dirty;
         if (action.send && controller.channel() < channelIndices.size()) {
             bool learned = false;
@@ -102,10 +119,21 @@ void UI::handleInputs()
                 LOG_WARN("[tessa] user dictionary save failed");
             if (TessaMeshModule::sendText(channelIndices[controller.channel()], controller.messageText())) {
                 controller.sent();
+                forceFull = true;
                 dirty = true;
             }
         }
     }
+}
+
+int UI::beforeDeepSleep(void *)
+{
+    // Leave the logo on the panel while the device sleeps
+    display.await();
+    drawBootLogo();
+    display.update(const_cast<uint8_t *>(canvas.data()), NicheGraphics::Drivers::EInk::FULL);
+    display.await();
+    return 0;
 }
 
 void UI::drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused)
@@ -113,6 +141,17 @@ void UI::drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused)
     const int thickness = focused ? 3 : 1;
     for (int i = 0; i < thickness; ++i)
         canvas.drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, 8, Canvas::Black);
+}
+
+// Thin track line with a thick black thumb
+void UI::drawScrollbar(int16_t x, int16_t y, int16_t height, size_t first, size_t visible, size_t total)
+{
+    if (total <= visible || visible == 0)
+        return;
+    canvas.drawLine(x + 2, y, x + 2, y + height - 1, Canvas::Black);
+    const int16_t thumb = std::max<int16_t>(14, height * visible / total);
+    const int16_t travel = static_cast<int16_t>((height - thumb) * std::min(first, total - visible) / (total - visible));
+    canvas.fillRoundRect(x, y + travel, 5, thumb, 2, Canvas::Black);
 }
 
 void UI::drawBootLogo()
@@ -133,71 +172,114 @@ void UI::drawBootLogo()
 
 void UI::drawMessages()
 {
-    drawBorder(Layout::Messages.x, Layout::Messages.y, Layout::Messages.width, Layout::Messages.height,
-               controller.state() == ScreenState::BROWSE);
+    const auto &box = Layout::Messages;
+    drawBorder(box.x, box.y, box.width, box.height, controller.state() == ScreenState::BROWSE);
     if (config.lora.region == meshtastic_Config_LoRaConfig_RegionCode_UNSET) {
-        canvas.text(22, 38, "Set LoRa region in the Meshtastic app", true);
+        canvas.text(16, 28, "Set LoRa region in the Meshtastic app", true, true);
         return;
     }
     if (channelIndices.empty())
         return;
     const auto &messages = chat.messages(channelIndices[controller.channel()]);
-    constexpr size_t visible = 3;
-    size_t end = messages.size() > controller.scroll() ? messages.size() - controller.scroll() : 0;
-    const size_t start = end > visible ? end - visible : 0;
-    int16_t bottom = 244;
-    while (end > start) {
-        const auto &message = messages[--end];
+    constexpr int16_t bubbleX = 10, bubbleWidth = 362, padX = 8, padY = 5, gap = 5;
+    const int16_t topLimit = box.y + 6;
+    int16_t bottom = box.y + box.height - 6;
+    const size_t end = messages.size() > controller.scroll() ? messages.size() - controller.scroll() : 0;
+    size_t index = end;
+    while (index > 0) {
+        const auto &message = messages[index - 1];
         const std::string sender =
             message.senderShort.empty() ? message.senderLong : message.senderLong + " (" + message.senderShort + ")";
-        const std::string encoded = utf8ToWin1252(message.text);
         auto lines = wrapWords(
-            encoded, 330,
-            [](const std::string &value, void *ctx) { return static_cast<UI *>(ctx)->canvas.measureWin1252(value); }, this);
-        if (lines.size() > 3)
-            lines.resize(3);
-        const int16_t height = static_cast<int16_t>(25 + lines.size() * 14);
+            utf8ToWin1252(message.text), bubbleWidth - 2 * padX,
+            [](const std::string &value, void *ctx) { return static_cast<UI *>(ctx)->canvas.measureWin1252(value, true); },
+            this);
+        if (lines.size() > 8)
+            lines.resize(8);
+        const int16_t height = static_cast<int16_t>(2 * padY + SmallLine * (1 + lines.size()) - 2);
         const int16_t top = bottom - height;
-        canvas.fillRoundRect(12, top, 362, height - 4, 7, Canvas::White);
-        canvas.drawRoundRect(12, top, 362, height - 4, 7, Canvas::Black);
-        canvas.text(20, top + 12, sender, true);
-        int16_t baseline = top + 26;
+        if (top < topLimit && index != end)
+            break;
+        canvas.fillRoundRect(bubbleX, top, bubbleWidth, height, 6, Canvas::White);
+        canvas.drawRoundRect(bubbleX, top, bubbleWidth, height, 6, Canvas::Black);
+        int16_t baseline = top + padY + SmallAscent;
+        canvas.text(bubbleX + padX, baseline, sender, true, true);
         for (const auto &line : lines) {
-            canvas.textWin1252(20, baseline, line);
-            baseline += 12;
+            baseline += SmallLine;
+            canvas.textWin1252(bubbleX + padX, baseline, line, false, true);
         }
-        bottom = top - 4;
+        bottom = top - gap;
+        --index;
     }
-    if (messages.size() > visible) {
-        canvas.fillDither(Layout::Scrollbar.x, Layout::Scrollbar.y, Layout::Scrollbar.width, Layout::Scrollbar.height, 1);
-        const int16_t thumbHeight = std::max<int16_t>(18, 226 * visible / messages.size());
-        const int16_t maxTravel = 226 - thumbHeight;
-        const int16_t travel = maxTravel * (messages.size() - std::min(messages.size(), controller.scroll()) - visible) /
-                               (messages.size() - visible);
-        canvas.fillRoundRect(Layout::Scrollbar.x, Layout::Scrollbar.y + travel, Layout::Scrollbar.width, thumbHeight, 4,
-                             Canvas::Black);
-    }
+    drawScrollbar(Layout::Scrollbar.x, Layout::Scrollbar.y, Layout::Scrollbar.height, index, end - index, messages.size());
 }
 
 void UI::drawInput()
 {
-    drawBorder(Layout::Input.x, Layout::Input.y, Layout::Input.width, Layout::Input.height,
-               controller.state() != ScreenState::BROWSE);
-    // Show the end of long drafts so the cursor stays visible
-    std::string shown = controller.draft();
-    constexpr size_t maxWidth = Layout::Input.width - 24;
+    const auto &box = Layout::Input;
+    const bool active = controller.state() != ScreenState::BROWSE;
+    drawBorder(box.x, box.y, box.width, box.height, active);
+    const int16_t textX = box.x + 10;
+    inputBaseline = box.y + box.height / 2 + SmallAscent / 2;
+    if (!active) {
+        const std::string channelName = channelIndices.empty() ? "?" : channels.getName(channelIndices[controller.channel()]);
+        canvas.text(textX, inputBaseline, "send message to " + channelName, false, true);
+        return;
+    }
+    // Keep the active word in place at the end of the line; drop committed text from the front if it is too long
+    std::string committed = controller.committedText();
+    const std::string word = controller.activeText();
+    const size_t maxWidth = box.width - 24;
     bool trimmed = false;
-    while (!shown.empty() && canvas.measure((trimmed ? ".." : "") + shown) > maxWidth) {
-        shown.erase(0, 1);
+    while (!committed.empty() && canvas.measure((trimmed ? ".." : "") + committed + word, true) > maxWidth) {
+        committed.erase(0, 1);
         trimmed = true;
     }
     if (trimmed)
-        shown = ".." + shown;
-    canvas.text(12, 273, shown);
-    if (controller.state() != ScreenState::BROWSE) {
-        const int16_t x = static_cast<int16_t>(12 + canvas.measure(shown));
-        canvas.drawLine(x, 259, x, 286, Canvas::Black);
+        committed = ".." + committed;
+    canvas.text(textX, inputBaseline, committed, false, true);
+    // measure() ignores trailing spaces, so measure up to a marker
+    activeWordX = static_cast<int16_t>(textX + canvas.measure(committed + "|", true) - canvas.measure("|", true));
+    canvas.text(activeWordX, inputBaseline, word, false, true);
+    cursorX = static_cast<int16_t>(activeWordX + canvas.measure(word + "|", true) - canvas.measure("|", true) + 1);
+    if (controller.state() != ScreenState::T9)
+        canvas.drawLine(cursorX, inputBaseline - SmallAscent - 2, cursorX, inputBaseline + 2, Canvas::Black);
+}
+
+// List above the text field, left edge aligned with the active word; rows[0] sits directly above the text field
+void UI::drawOverlay(int16_t anchorX, const std::vector<std::string> &rows, int highlightRow, size_t first, size_t total)
+{
+    if (rows.empty())
+        return;
+    constexpr int16_t padX = 5;
+    const bool scrollable = total > rows.size();
+    size_t widest = 0;
+    for (const auto &row : rows)
+        widest = std::max(widest, canvas.measure(row, true));
+    const int16_t width = static_cast<int16_t>(std::max<size_t>(30, widest + 2 * padX + (scrollable ? 8 : 0)));
+    const int16_t x = std::max<int16_t>(2, std::min<int16_t>(anchorX - padX, Canvas::Width - 2 - width));
+    const int16_t bottom = Layout::Input.y;
+    const int16_t top = static_cast<int16_t>(bottom - rows.size() * OverlayRow - 4);
+    canvas.fillRoundRect(x, top, width, bottom - top + 1, 5, Canvas::White);
+    canvas.drawRoundRect(x, top, width, bottom - top + 1, 5, Canvas::Black);
+    for (size_t row = 0; row < rows.size(); ++row) {
+        const int16_t rowTop = static_cast<int16_t>(bottom - 2 - (row + 1) * OverlayRow);
+        if (static_cast<int>(row) == highlightRow)
+            canvas.drawRoundRect(x + 2, rowTop, width - 4 - (scrollable ? 8 : 0), OverlayRow, 4, Canvas::Black);
+        canvas.text(x + padX, rowTop + OverlayRow - 4, rows[row], false, true);
     }
+    // first = number of entries visually above the shown rows (row 0 is at the bottom)
+    if (scrollable)
+        drawScrollbar(x + width - 8, top + 3, bottom - top - 5, first, rows.size(), total);
+}
+
+static std::string overlayLabel(const std::string &text)
+{
+    if (text == " ")
+        return "[space]";
+    if (text == "del" || text == "exit")
+        return "[" + text + "]";
+    return text;
 }
 
 void UI::drawPicker()
@@ -205,29 +287,49 @@ void UI::drawPicker()
     if (controller.state() != ScreenState::PICK_LETTER)
         return;
     const auto &entries = letterPickerEntries();
-    const int16_t x = 14, y = 73, width = 168, rowHeight = 23;
+    constexpr size_t rowsShown = 7;
     const size_t count = entries.size();
-    const size_t first = (controller.pickerIndex() + count - 3) % count;
-    canvas.fillRoundRect(x, y, width, rowHeight * 7 + 34, 8, Canvas::White);
-    canvas.drawRoundRect(x, y, width, rowHeight * 7 + 34, 8, Canvas::Black);
-    for (size_t row = 0; row < 7; ++row) {
-        const size_t index = (first + row) % count;
-        const int16_t rowY = y + 5 + row * rowHeight;
-        if (index == controller.pickerIndex())
-            canvas.drawRoundRect(x + 4, rowY, width - 8, rowHeight, 5, Canvas::Black);
-        canvas.text(x + 12, rowY + 16, entries[index]);
-    }
-    canvas.text(x + 10, y + rowHeight * 7 + 27, controller.draft(), false, true);
+    const size_t selected = controller.pickerIndex();
+    // Selected entry in the middle row; the list wraps around
+    std::vector<std::string> rows;
+    for (size_t row = 0; row < rowsShown; ++row)
+        rows.push_back(overlayLabel(entries[(selected + count + row - rowsShown / 2) % count]));
+    drawOverlay(cursorX, rows, rowsShown / 2, count - std::min(count, selected + rowsShown / 2 + 1), count);
+}
+
+// T9: entry 0 (the most likely word) is shown inline in the text field, the other entries are listed above it
+void UI::drawSuggestions()
+{
+    if (controller.state() != ScreenState::T9)
+        return;
+    const auto &list = controller.suggestions();
+    if (list.empty())
+        return;
+    const size_t selected = controller.suggestionIndex();
+    const int16_t wordWidth = static_cast<int16_t>(canvas.measure(list.front().text, true));
+    if (selected == 0)
+        canvas.drawRoundRect(activeWordX - 3, inputBaseline - SmallAscent - 4, wordWidth + 7, OverlayRow, 4, Canvas::Black);
+    if (list.size() < 2)
+        return;
+    constexpr size_t rowsShown = 8;
+    const size_t above = list.size() - 1;
+    const size_t shown = std::min(rowsShown, above);
+    size_t first = 1;
+    if (selected >= first + shown)
+        first = selected - shown + 1;
+    std::vector<std::string> rows;
+    for (size_t i = 0; i < shown; ++i)
+        rows.push_back(overlayLabel(list[first + i].text));
+    const int highlight = selected >= first && selected < first + shown ? static_cast<int>(selected - first) : -1;
+    drawOverlay(activeWordX, rows, highlight, above - shown - (first - 1), above);
 }
 
 void UI::drawInfo()
 {
-    canvas.fillDither(Layout::Info.x, Layout::Info.y, Layout::Info.width, Layout::Info.height, 1);
-    drawBorder(Layout::Info.x, Layout::Info.y, Layout::Info.width, Layout::Info.height, false);
-    canvas.text(313, 264, std::to_string(batteryPercent) + "%", false, true);
-    canvas.text(313, 276, gpsFix ? "GPS FIX" : "GPS NO FIX", false, true);
-    const std::string channelName = channelIndices.empty() ? "?" : channels.getName(channelIndices[controller.channel()]);
-    canvas.text(313, 289, "ch: " + channelName, false, true);
+    const auto &box = Layout::Info;
+    drawBorder(box.x, box.y, box.width, box.height, false);
+    canvas.text(box.x + 10, box.y + 18, std::to_string(batteryPercent) + "%", false, true);
+    canvas.text(box.x + 10, box.y + 33, gpsFix ? "GPS fix" : "no GPS fix", false, true);
 }
 
 void UI::render()
@@ -238,48 +340,6 @@ void UI::render()
     drawInfo();
     drawPicker();
     drawSuggestions();
-}
-
-// T9 overlay as in concept_fotos/T9_text_input.png: suggestion list above the input field, typed digits at the bottom
-void UI::drawSuggestions()
-{
-    if (controller.state() != ScreenState::T9)
-        return;
-    const auto &list = controller.suggestions();
-    if (list.empty())
-        return;
-    constexpr int16_t x = 14, width = 200, rowHeight = 23;
-    constexpr size_t rows = 7;
-    constexpr int16_t height = rowHeight * rows + 40;
-    constexpr int16_t y = Layout::Input.y + Layout::Input.height - height;
-    const size_t count = list.size();
-    const size_t selected = controller.suggestionIndex();
-    size_t first = selected > rows / 2 ? selected - rows / 2 : 0;
-    if (count > rows && first > count - rows)
-        first = count - rows;
-    if (count <= rows)
-        first = 0;
-    canvas.fillRoundRect(x, y, width, height, 8, Canvas::White);
-    canvas.drawRoundRect(x, y, width, height, 8, Canvas::Black);
-    canvas.drawRoundRect(x + 1, y + 1, width - 2, height - 2, 8, Canvas::Black);
-    for (size_t row = 0; row < rows && first + row < count; ++row) {
-        const size_t index = first + row;
-        const int16_t rowY = y + 5 + row * rowHeight;
-        if (index == selected)
-            canvas.drawRoundRect(x + 4, rowY, width - 20, rowHeight, 5, Canvas::Black);
-        const auto kind = list[index].kind;
-        const bool special = kind == t9::SuggestionKind::DEL || kind == t9::SuggestionKind::EXIT;
-        canvas.text(x + 12, rowY + 16, special ? "[" + list[index].text + "]" : list[index].text, kind == t9::SuggestionKind::DIGITS);
-    }
-    if (count > rows) {
-        const int16_t trackTop = y + 6, trackHeight = rowHeight * rows - 2;
-        canvas.fillDither(x + width - 12, trackTop, 4, trackHeight, 1);
-        const int16_t thumb = std::max<int16_t>(12, trackHeight * rows / count);
-        const int16_t travel = (trackHeight - thumb) * first / (count - rows);
-        canvas.fillRect(x + width - 13, trackTop + travel, 6, thumb, Canvas::Black);
-    }
-    canvas.drawLine(x + 6, y + rowHeight * rows + 10, x + width - 6, y + rowHeight * rows + 10, Canvas::Black);
-    canvas.text(x + 10, y + rowHeight * rows + 30, controller.pendingDigits(), true);
 }
 
 int32_t UI::runOnce()
@@ -302,6 +362,7 @@ int32_t UI::runOnce()
         forceFull = true;
         hasPreviousFrame = false;
         dirty = true;
+        idle = false;         // An idle logo that failed is drawn again
         bootLogoSent = false; // bootLogo stays set if the logo was the failed update, so it is sent again
     }
     if (bootLogoSent && !display.busy()) {
@@ -323,10 +384,19 @@ int32_t UI::runOnce()
         display.update(const_cast<uint8_t *>(canvas.data()), NicheGraphics::Drivers::EInk::FULL);
         bootLogoSent = true;
         lastFullAt = now;
-        scheduler.started(RefreshKind::FULL);
-        memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
-        hasPreviousFrame = true;
+        hasPreviousFrame = false;
         return 10;
+    }
+    if (idle)
+        return 50;
+    if (!Throttle::isWithinTimespanMs(lastInputAt, IdleTimeoutMs)) {
+        // Idle: show the logo until the next input
+        drawBootLogo();
+        display.update(const_cast<uint8_t *>(canvas.data()), NicheGraphics::Drivers::EInk::FULL);
+        idle = true;
+        hasPreviousFrame = false;
+        lastFullAt = now;
+        return 50;
     }
     if (!dirty)
         return 10;
@@ -337,12 +407,11 @@ int32_t UI::runOnce()
         return 10;
     memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
 
-    const RefreshKind kind = forceFull ? RefreshKind::FULL : scheduler.next(now, lastFullAt, lastUiActivityAt);
+    const bool full = forceFull;
     forceFull = false;
-    const auto updateType = kind == RefreshKind::FULL ? NicheGraphics::Drivers::EInk::FULL : NicheGraphics::Drivers::EInk::FAST;
-    display.update(const_cast<uint8_t *>(canvas.data()), updateType);
-    scheduler.started(kind);
-    if (kind == RefreshKind::FULL)
+    display.update(const_cast<uint8_t *>(canvas.data()),
+                   full ? NicheGraphics::Drivers::EInk::FULL : NicheGraphics::Drivers::EInk::FAST);
+    if (full)
         lastFullAt = now;
     hasPreviousFrame = true;
     return 10;

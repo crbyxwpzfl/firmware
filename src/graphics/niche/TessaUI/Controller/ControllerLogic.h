@@ -66,6 +66,28 @@ class Controller
     size_t suggestionIndex() const { return selectedSuggestion; }
     std::string pendingDigits() const { return text.hasActiveToken() ? text.activeToken().digits : std::string(); }
 
+    // Committed part of the draft (everything before the active word)
+    std::string committedText() const
+    {
+        std::string value;
+        for (const auto &token : text.committedTokens()) {
+            value += token.text;
+            if (token.spaceAfter)
+                value.push_back(' ');
+        }
+        return value;
+    }
+
+    // Active word as shown inline in the text bar: in T9 the default suggestion, otherwise the raw active text
+    std::string activeText() const
+    {
+        if (currentState == ScreenState::T9 && !suggestionList.empty())
+            return suggestionList.front().text;
+        if (!text.hasActiveToken())
+            return {};
+        return text.activeToken().text + (text.activeToken().spaceAfter ? " " : "");
+    }
+
     // Text to send: the draft without the automatic trailing space
     std::string messageText() const
     {
@@ -173,7 +195,7 @@ class Controller
         if (input.kind == InputKind::WHEEL) {
             movePicker(input.value);
             action.dirty = input.value != 0;
-        } else if (input.kind == InputKind::WHEEL_PRESS || (input.kind == InputKind::KEYPAD && input.value == 5)) {
+        } else if (input.kind == InputKind::WHEEL_PRESS) {
             action = applyPickerEntry();
         } else if (input.kind == InputKind::KEYPAD) {
             action.dirty = pressDigit(input.value);
@@ -215,10 +237,32 @@ class Controller
     {
         if (!engine || key < 1 || key > 9 || !text.pressKey(static_cast<char>('0' + key)))
             return false;
-        suggestionList = engine->suggest(text.activeToken().digits, {text.sentenceStart()});
+        suggestionList = defaultFirst(engine->suggest(text.activeToken().digits, {text.sentenceStart()}));
         selectedSuggestion = 0;
         currentState = ScreenState::T9;
         return true;
+    }
+
+    // The most likely word becomes entry 0 (shown in the text bar), the typed digits move directly above it.
+    // Without a word match the typed digits stay the default.
+    static std::vector<t9::Suggestion> defaultFirst(std::vector<t9::Suggestion> list)
+    {
+        size_t digits = list.size(), word = list.size();
+        for (size_t i = 0; i < list.size(); ++i) {
+            const auto kind = list[i].kind;
+            if (kind == t9::SuggestionKind::DIGITS && digits == list.size())
+                digits = i;
+            if ((kind == t9::SuggestionKind::WORD || kind == t9::SuggestionKind::USER || kind == t9::SuggestionKind::COMPLETION) &&
+                word == list.size())
+                word = i;
+        }
+        if (word == list.size() || digits == list.size())
+            return list;
+        std::vector<t9::Suggestion> ordered{list[word], list[digits]};
+        for (size_t i = 0; i < list.size(); ++i)
+            if (i != word && i != digits)
+                ordered.push_back(list[i]);
+        return ordered;
     }
 
     void applySuggestion()
@@ -231,8 +275,19 @@ class Controller
         if (choice.kind == t9::SuggestionKind::DEL) {
             auto result = text.del(*engine, {text.sentenceStart()});
             if (text.hasActiveToken() && !result.suggestions.empty()) {
-                suggestionList = result.suggestions;
-                selectedSuggestion = result.highlightedIndex < suggestionList.size() ? result.highlightedIndex : 0;
+                const std::string reopened = result.highlightedIndex < result.suggestions.size()
+                                                 ? result.suggestions[result.highlightedIndex].text
+                                                 : std::string();
+                suggestionList = defaultFirst(result.suggestions);
+                selectedSuggestion = 0;
+                // The reopened word goes back into the text bar as the default
+                for (size_t i = 1; i < suggestionList.size(); ++i)
+                    if (suggestionList[i].text == reopened) {
+                        const t9::Suggestion word = suggestionList[i];
+                        suggestionList.erase(suggestionList.begin() + i);
+                        suggestionList.insert(suggestionList.begin(), word);
+                        break;
+                    }
             } else {
                 suggestionList.clear();
                 currentState = ScreenState::EDIT;
@@ -276,6 +331,11 @@ class Controller
             action.exitPicker = true;
         } else if (entry == "del") {
             text.popChar();
+        } else if (entry == " ") {
+            // Space finishes the picked word and leaves the picker
+            text.insertRaw(entry);
+            currentState = ScreenState::EDIT;
+            return action;
         } else {
             text.insertRaw(entry);
         }

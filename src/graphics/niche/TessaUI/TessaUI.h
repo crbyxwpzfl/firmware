@@ -11,6 +11,7 @@
 #include "Text/T9UserDict.h"
 #include "Text/T9UserDictStorageFS.h"
 #include "UI/Layout.h"
+#include "Observer.h"
 #include "concurrency/OSThread.h"
 #include <array>
 #include <vector>
@@ -37,6 +38,9 @@ class UI : private concurrency::OSThread
     void drawInput();
     void drawPicker();
     void drawSuggestions();
+    void drawScrollbar(int16_t x, int16_t y, int16_t height, size_t first, size_t visible, size_t total);
+    void drawOverlay(int16_t anchorX, const std::vector<std::string> &rows, int highlightRow, size_t first, size_t total);
+    int beforeDeepSleep(void *unused);
     void drawInfo();
     void drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused);
     TessaDisplay display;
@@ -56,6 +60,16 @@ class UI : private concurrency::OSThread
     uint32_t lastUiActivityAt = 0;
     bool hasPreviousFrame = false;
     bool forceFull = false;
+    bool idle = false;
+    uint32_t lastInputAt = 0;
+    int16_t inputBaseline = 0;
+    int16_t activeWordX = 0;
+    int16_t cursorX = 0;
+    static constexpr uint32_t IdleTimeoutMs = 60 * 1000;
+    static constexpr int16_t SmallLine = 12;   // 6 pt font line spacing
+    static constexpr int16_t SmallAscent = 8;  // 6 pt font cap height
+    static constexpr int16_t OverlayRow = 14;
+    CallbackObserver<UI, void *> deepSleepObserver = CallbackObserver<UI, void *>(this, &UI::beforeDeepSleep);
     bool dirty = true;
     bool bootLogo = true;
     bool bootLogoSent = false;

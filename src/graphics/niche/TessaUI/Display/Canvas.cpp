@@ -30,14 +30,6 @@ void Canvas::clear()
     pixels.fill(0xFF);
 }
 
-void Canvas::fillDither(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t density)
-{
-    for (int16_t py = y; py < y + h; ++py)
-        for (int16_t px = x; px < x + w; ++px)
-            if (((px + py) & 3) < density)
-                drawPixel(px, py, Black);
-}
-
 void Canvas::text(int16_t x, int16_t baseline, const std::string &value, bool bold, bool small)
 {
     textWin1252(x, baseline, utf8ToWin1252(value), bold, small);

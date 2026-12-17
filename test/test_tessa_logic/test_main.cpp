@@ -60,7 +60,7 @@ static void test_picker_wraps_and_wheel_press_applies()
     controller.handle({InputKind::WHEEL_PRESS});
     controller.handle({InputKind::WHEEL, -1});
     TEST_ASSERT_EQUAL_STRING("exit", letterPickerEntries()[controller.pickerIndex()].c_str());
-    Action action = controller.handle({InputKind::KEYPAD, 5});
+    Action action = controller.handle({InputKind::WHEEL_PRESS});
     TEST_ASSERT_TRUE(action.exitPicker);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(ScreenState::BROWSE), static_cast<int>(controller.state()));
 }
