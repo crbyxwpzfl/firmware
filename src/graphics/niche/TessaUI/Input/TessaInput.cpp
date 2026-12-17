@@ -1,3 +1,4 @@
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "TessaInput.h"
 
 #include "configuration.h"
@@ -205,3 +206,4 @@ void TessaInput::processKeyBits(const uint8_t *bytes)
 }
 
 } // namespace TessaUI
+#endif

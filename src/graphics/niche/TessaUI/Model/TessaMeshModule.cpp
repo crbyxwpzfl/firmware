@@ -1,6 +1,8 @@
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "TessaMeshModule.h"
 
 #include "../TessaUI.h"
+#include "../Text/TextUtil.h"
 #include "mesh/MeshService.h"
 #include "mesh/NodeDB.h"
 #include "mesh/Router.h"
@@ -40,7 +42,7 @@ bool TessaMeshModule::sendText(ChannelIndex channel, const std::string &text)
 {
     if (!router || !service || text.empty() || channel >= channels.getNumChannels())
         return false;
-    const size_t payloadSize = std::min<size_t>(text.size(), 200);
+    const size_t payloadSize = utf8SafePrefixLength(text, 200);
     meshtastic_MeshPacket *packet = router->allocForSending();
     packet->decoded.portnum = meshtastic_PortNum_TEXT_MESSAGE_APP;
     packet->to = NODENUM_BROADCAST;
@@ -68,3 +70,4 @@ TessaMeshModule tessaMeshModule;
 }
 
 } // namespace TessaUI
+#endif

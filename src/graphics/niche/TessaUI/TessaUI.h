@@ -1,10 +1,13 @@
 #pragma once
 
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "Controller/ControllerLogic.h"
 #include "Display/Canvas.h"
+#include "Display/RefreshScheduler.h"
 #include "Display/TessaDisplay.h"
 #include "Input/TessaInput.h"
 #include "Model/ChatStore.h"
+#include "UI/Layout.h"
 #include "concurrency/OSThread.h"
 #include <array>
 #include <vector>
@@ -35,6 +38,7 @@ class UI : private concurrency::OSThread
     TessaDisplay display;
     Canvas canvas;
     TessaInput input;
+    RefreshScheduler scheduler;
     ChatStore chat;
     Controller controller;
     std::vector<ChannelIndex> channelIndices;
@@ -43,7 +47,6 @@ class UI : private concurrency::OSThread
     uint32_t lastChannelSyncAt = 0;
     uint32_t lastFullAt = 0;
     uint32_t lastUiActivityAt = 0;
-    size_t fastSinceFull = 0;
     bool hasPreviousFrame = false;
     bool dirty = true;
     bool bootLogo = true;
@@ -53,3 +56,4 @@ class UI : private concurrency::OSThread
 };
 
 } // namespace TessaUI
+#endif

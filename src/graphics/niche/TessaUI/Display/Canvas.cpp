@@ -1,6 +1,7 @@
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "Canvas.h"
 
-#include "../Controller/ControllerLogic.h"
+#include "../Text/TextUtil.h"
 #include "graphics/niche/Fonts/FreeSans6pt_Win1252.h"
 #include "graphics/niche/Fonts/FreeSans9pt_Win1252.h"
 
@@ -75,3 +76,4 @@ size_t Canvas::measureWin1252(const std::string &value, bool small)
 }
 
 } // namespace TessaUI
+#endif

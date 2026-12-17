@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "configuration.h"
 #include "graphics/niche/Drivers/EInk/HINK_E042A87.h"
 
@@ -10,7 +11,7 @@ class TessaDisplay : public NicheGraphics::Drivers::HINK_E042A87
 {
   public:
     void begin(SPIClass *spi, uint8_t pinDc, uint8_t pinCs, uint8_t pinBusy, uint8_t pinReset = -1) override;
-    bool ready() const;
+    bool ready();
     void update(uint8_t *imageData, UpdateTypes type) override;
 
   protected:
@@ -20,8 +21,11 @@ class TessaDisplay : public NicheGraphics::Drivers::HINK_E042A87
     void finalizeUpdate() override;
 
   private:
-    uint32_t readyAt = 0;
+    enum class InitStage : uint8_t { RESET_LOW, RESET_HIGH, SOFT_RESET, READY };
+    InitStage initStage = InitStage::RESET_LOW;
+    uint32_t initStageAt = 0;
     uint32_t updateStartedAt = 0;
 };
 
 } // namespace TessaUI
+#endif

@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "mesh/SinglePortModule.h"
 #include <string>
 
@@ -15,3 +16,4 @@ class TessaMeshModule : public SinglePortModule
 };
 
 } // namespace TessaUI
+#endif

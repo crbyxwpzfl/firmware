@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include <GFX_Root.h>
 #include <array>
 #include <cstdint>
@@ -32,3 +33,4 @@ class Canvas : public GFX_Root
 };
 
 } // namespace TessaUI
+#endif

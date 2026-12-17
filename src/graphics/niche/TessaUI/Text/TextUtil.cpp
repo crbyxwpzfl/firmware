@@ -1,18 +1,10 @@
-#include "ControllerLogic.h"
+#include "TextUtil.h"
+
+#include <algorithm>
+#include <cstdint>
 
 namespace TessaUI
 {
-
-int logicalKeyForPhysical(int physicalKey)
-{
-    static constexpr int keys[3][3] = {{3, 7, 11}, {2, 6, 10}, {1, 5, 9}};
-    static constexpr int logical[3][3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
-    for (int row = 0; row < 3; ++row)
-        for (int col = 0; col < 3; ++col)
-            if (keys[row][col] == physicalKey)
-                return logical[row][col];
-    return 0;
-}
 
 std::string utf8ToWin1252(const std::string &text)
 {
@@ -22,23 +14,46 @@ std::string utf8ToWin1252(const std::string &text)
                                             0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178};
     std::string result;
     for (size_t i = 0; i < text.size();) {
-        const uint8_t lead = static_cast<uint8_t>(text[i++]);
+        const uint8_t lead = static_cast<uint8_t>(text[i]);
         uint32_t codepoint = lead;
-        if ((lead & 0xE0) == 0xC0 && i < text.size()) {
-            codepoint = ((lead & 0x1F) << 6) | (static_cast<uint8_t>(text[i++]) & 0x3F);
-        } else if ((lead & 0xF0) == 0xE0 && i + 1 < text.size()) {
-            codepoint = ((lead & 0x0F) << 12) | ((static_cast<uint8_t>(text[i]) & 0x3F) << 6) |
-                        (static_cast<uint8_t>(text[i + 1]) & 0x3F);
-            i += 2;
-        } else if ((lead & 0xF8) == 0xF0 && i + 2 < text.size()) {
-            i += 3;
-            codepoint = '?';
-        } else if (lead >= 0x80 && lead < 0xC0) {
-            codepoint = '?';
+        size_t length = 1;
+        if (lead >= 0xC2 && lead <= 0xDF)
+            length = 2;
+        else if (lead >= 0xE0 && lead <= 0xEF)
+            length = 3;
+        else if (lead >= 0xF0 && lead <= 0xF4)
+            length = 4;
+        else if (lead >= 0x80)
+            length = 0;
+
+        if (!length || i + length > text.size()) {
+            result.push_back('?');
+            ++i;
+            continue;
         }
-        if (codepoint < 0x80 || (codepoint >= 0xA0 && codepoint <= 0xFF)) {
-            result.push_back(static_cast<char>(codepoint));
-        } else if (codepoint >= 0x80 && codepoint <= 0x9F) {
+        bool valid = true;
+        if (length > 1) {
+            codepoint = lead & (length == 2 ? 0x1F : length == 3 ? 0x0F : 0x07);
+            for (size_t j = 1; j < length; ++j) {
+                const uint8_t continuation = static_cast<uint8_t>(text[i + j]);
+                if ((continuation & 0xC0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+                codepoint = (codepoint << 6) | (continuation & 0x3F);
+            }
+            valid = valid && !((length == 2 && codepoint < 0x80) || (length == 3 && codepoint < 0x800) ||
+                               (length == 4 && codepoint < 0x10000) || codepoint > 0x10FFFF ||
+                               (codepoint >= 0xD800 && codepoint <= 0xDFFF));
+        }
+        if (!valid) {
+            result.push_back('?');
+            ++i;
+            continue;
+        }
+        i += length;
+
+        if (codepoint <= 0xFF) {
             result.push_back(static_cast<char>(codepoint));
         } else {
             bool found = false;
@@ -56,8 +71,17 @@ std::string utf8ToWin1252(const std::string &text)
     return result;
 }
 
-std::vector<std::string> wrapWords(const std::string &text, size_t maxWidth,
-                                   size_t (*measure)(const std::string &, void *), void *context)
+size_t utf8SafePrefixLength(const std::string &text, size_t maxBytes)
+{
+    size_t length = std::min(text.size(), maxBytes);
+    if (length < text.size())
+        while (length > 0 && (static_cast<uint8_t>(text[length]) & 0xC0) == 0x80)
+            --length;
+    return length;
+}
+
+std::vector<std::string> wrapWords(const std::string &text, size_t maxWidth, size_t (*measure)(const std::string &, void *),
+                                   void *context)
 {
     std::vector<std::string> lines;
     std::string line, word;

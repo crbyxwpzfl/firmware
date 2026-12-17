@@ -1,6 +1,8 @@
 #pragma once
 
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "../Controller/ControllerLogic.h"
+#include "Keymap.h"
 #include "concurrency/OSThread.h"
 #include <array>
 
@@ -16,8 +18,7 @@ class TessaInput : private concurrency::OSThread
     static void encoderInterrupt();
 
   private:
-    struct Button
-    {
+    struct Button {
         uint8_t pin = 0;
         bool pressed = false;
         bool lastRead = false;
@@ -55,3 +56,4 @@ class TessaInput : private concurrency::OSThread
 };
 
 } // namespace TessaUI
+#endif

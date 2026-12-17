@@ -100,14 +100,16 @@ class Controller
         if (input.kind == InputKind::WHEEL) {
             movePicker(input.value);
             action.dirty = input.value != 0;
-        } else if (input.kind == InputKind::WHEEL_PRESS ||
-                   (input.kind == InputKind::KEYPAD && input.value == 5)) {
+        } else if (input.kind == InputKind::WHEEL_PRESS || (input.kind == InputKind::KEYPAD && input.value == 5)) {
             action = applyPickerEntry();
         } else if (input.kind == InputKind::BUTTON2) {
             action.send = !text.empty();
             action.dirty = action.send;
-        } else if (input.kind == InputKind::KEYPAD && (input.value == 2 || input.value == 8)) {
+        } else if (input.kind == InputKind::KEYPAD && input.value == 2) {
             currentState = ScreenState::BROWSE;
+            action.dirty = true;
+        } else if (input.kind == InputKind::KEYPAD && input.value == 8) {
+            currentState = ScreenState::EDIT;
             action.dirty = true;
         }
         return action;
@@ -157,10 +159,5 @@ class Controller
     size_t selectedEntry = 0;
     std::string text;
 };
-
-int logicalKeyForPhysical(int physicalKey);
-std::string utf8ToWin1252(const std::string &text);
-std::vector<std::string> wrapWords(const std::string &text, size_t maxWidth,
-                                   size_t (*measure)(const std::string &, void *), void *context);
 
 } // namespace TessaUI

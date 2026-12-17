@@ -1,5 +1,7 @@
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "TessaDisplay.h"
 
+#include "Throttle.h"
 #include "variant.h"
 
 namespace TessaUI
@@ -21,16 +23,44 @@ void TessaDisplay::begin(SPIClass *spi, uint8_t pinDc, uint8_t pinCs, uint8_t pi
     digitalWrite(pinCs, HIGH);
     if (pinReset != 0xFF) {
         pinMode(pinReset, OUTPUT);
-        digitalWrite(pinReset, HIGH);
+        digitalWrite(pinReset, LOW);
+        initStage = InitStage::RESET_LOW;
+        initStageAt = millis();
+    } else {
+        sendCommand(0x12);
+        initStage = InitStage::SOFT_RESET;
+        initStageAt = millis();
     }
-
-    sendCommand(0x12);
-    readyAt = millis() + 10;
 }
 
-bool TessaDisplay::ready() const
+bool TessaDisplay::ready()
 {
-    return static_cast<int32_t>(millis() - readyAt) >= 0 && digitalRead(pin_busy) == LOW;
+    switch (initStage) {
+    case InitStage::RESET_LOW:
+        if (Throttle::isWithinTimespanMs(initStageAt, 10))
+            return false;
+        digitalWrite(pin_rst, HIGH);
+        initStage = InitStage::RESET_HIGH;
+        initStageAt = millis();
+        return false;
+    case InitStage::RESET_HIGH:
+        if (Throttle::isWithinTimespanMs(initStageAt, 10))
+            return false;
+        sendCommand(0x12);
+        initStage = InitStage::SOFT_RESET;
+        initStageAt = millis();
+        return false;
+    case InitStage::SOFT_RESET:
+        if (Throttle::isWithinTimespanMs(initStageAt, 10))
+            return false;
+        if (digitalRead(pin_busy) == HIGH)
+            return false;
+        initStage = InitStage::READY;
+        return true;
+    case InitStage::READY:
+        return digitalRead(pin_busy) == LOW;
+    }
+    return false;
 }
 
 void TessaDisplay::update(uint8_t *imageData, UpdateTypes type)
@@ -56,3 +86,4 @@ void TessaDisplay::finalizeUpdate()
 }
 
 } // namespace TessaUI
+#endif

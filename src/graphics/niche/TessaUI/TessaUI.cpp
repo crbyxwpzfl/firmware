@@ -1,13 +1,15 @@
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "TessaUI.h"
 
 #include "Controller/ControllerLogic.h"
+#include "Model/TessaMeshModule.h"
 #include "PowerStatus.h"
+#include "Text/TextUtil.h"
 #include "Throttle.h"
 #include "configuration.h"
 #include "gps/GPS.h"
 #include "mesh/Channels.h"
 #include "mesh/NodeDB.h"
-#include "Model/TessaMeshModule.h"
 #include "variant.h"
 #include <algorithm>
 #include <cstring>
@@ -119,7 +121,8 @@ void UI::drawBootLogo()
 
 void UI::drawMessages()
 {
-    drawBorder(3, 3, 394, 246, controller.state() == ScreenState::BROWSE);
+    drawBorder(Layout::Messages.x, Layout::Messages.y, Layout::Messages.width, Layout::Messages.height,
+               controller.state() == ScreenState::BROWSE);
     if (config.lora.region == meshtastic_Config_LoRaConfig_RegionCode_UNSET) {
         canvas.text(22, 38, "Set LoRa region in the Meshtastic app", true);
         return;
@@ -133,39 +136,41 @@ void UI::drawMessages()
     int16_t bottom = 244;
     while (end > start) {
         const auto &message = messages[--end];
-        const std::string sender = message.senderShort.empty() ? message.senderLong
-                                                               : message.senderLong + " (" + message.senderShort + ")";
+        const std::string sender =
+            message.senderShort.empty() ? message.senderLong : message.senderLong + " (" + message.senderShort + ")";
         const std::string encoded = utf8ToWin1252(message.text);
-        auto lines = wrapWords(encoded, 330, [](const std::string &value, void *ctx) {
-            return static_cast<UI *>(ctx)->canvas.measureWin1252(value, true);
-        }, this);
+        auto lines = wrapWords(
+            encoded, 330,
+            [](const std::string &value, void *ctx) { return static_cast<UI *>(ctx)->canvas.measureWin1252(value); }, this);
         if (lines.size() > 3)
             lines.resize(3);
         const int16_t height = static_cast<int16_t>(25 + lines.size() * 14);
         const int16_t top = bottom - height;
         canvas.fillRoundRect(12, top, 362, height - 4, 7, Canvas::White);
         canvas.drawRoundRect(12, top, 362, height - 4, 7, Canvas::Black);
-        canvas.text(20, top + 12, sender, true, true);
+        canvas.text(20, top + 12, sender, true);
         int16_t baseline = top + 26;
         for (const auto &line : lines) {
-            canvas.textWin1252(20, baseline, line, false, true);
+            canvas.textWin1252(20, baseline, line);
             baseline += 12;
         }
         bottom = top - 4;
     }
     if (messages.size() > visible) {
-        canvas.fillDither(382, 12, 8, 226, 1);
+        canvas.fillDither(Layout::Scrollbar.x, Layout::Scrollbar.y, Layout::Scrollbar.width, Layout::Scrollbar.height, 1);
         const int16_t thumbHeight = std::max<int16_t>(18, 226 * visible / messages.size());
         const int16_t maxTravel = 226 - thumbHeight;
         const int16_t travel = maxTravel * (messages.size() - std::min(messages.size(), controller.scroll()) - visible) /
                                (messages.size() - visible);
-        canvas.fillRoundRect(382, 12 + travel, 8, thumbHeight, 4, Canvas::Black);
+        canvas.fillRoundRect(Layout::Scrollbar.x, Layout::Scrollbar.y + travel, Layout::Scrollbar.width, thumbHeight, 4,
+                             Canvas::Black);
     }
 }
 
 void UI::drawInput()
 {
-    drawBorder(3, 253, 300, 44, controller.state() != ScreenState::BROWSE);
+    drawBorder(Layout::Input.x, Layout::Input.y, Layout::Input.width, Layout::Input.height,
+               controller.state() != ScreenState::BROWSE);
     canvas.text(12, 273, controller.draft());
     if (controller.state() == ScreenState::EDIT || controller.state() == ScreenState::PICK_LETTER) {
         const int16_t x = static_cast<int16_t>(12 + canvas.measure(controller.draft()));
@@ -195,8 +200,8 @@ void UI::drawPicker()
 
 void UI::drawInfo()
 {
-    canvas.fillDither(307, 253, 90, 44, 1);
-    drawBorder(307, 253, 90, 44, false);
+    canvas.fillDither(Layout::Info.x, Layout::Info.y, Layout::Info.width, Layout::Info.height, 1);
+    drawBorder(Layout::Info.x, Layout::Info.y, Layout::Info.width, Layout::Info.height, false);
     canvas.text(313, 264, std::to_string(batteryPercent) + "%", false, true);
     canvas.text(313, 276, gpsFix ? "GPS FIX" : "GPS NO FIX", false, true);
     const std::string channelName = channelIndices.empty() ? "?" : channels.getName(channelIndices[controller.channel()]);
@@ -240,7 +245,7 @@ int32_t UI::runOnce()
         display.update(const_cast<uint8_t *>(canvas.data()), NicheGraphics::Drivers::EInk::FULL);
         bootLogoSent = true;
         lastFullAt = now;
-        fastSinceFull = 0;
+        scheduler.started(RefreshKind::FULL);
         memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
         hasPreviousFrame = true;
         return 10;
@@ -250,23 +255,19 @@ int32_t UI::runOnce()
 
     render();
     dirty = false;
-    if (hasPreviousFrame && memcmp(previousFrame.data(), canvas.data(), previousFrame.size()) == 0)
+    if (!scheduler.frameChanged(canvas.data(), previousFrame.data(), previousFrame.size(), hasPreviousFrame))
         return 10;
     memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
 
-    const bool fullDue = fastSinceFull >= 19 ||
-                         (!Throttle::isWithinTimespanMs(lastFullAt, 60000) && fastSinceFull >= 5 &&
-                          !Throttle::isWithinTimespanMs(lastUiActivityAt, 60000));
-    const auto updateType = fullDue ? NicheGraphics::Drivers::EInk::FULL : NicheGraphics::Drivers::EInk::FAST;
+    const RefreshKind kind = scheduler.next(now, lastFullAt, lastUiActivityAt);
+    const auto updateType = kind == RefreshKind::FULL ? NicheGraphics::Drivers::EInk::FULL : NicheGraphics::Drivers::EInk::FAST;
     display.update(const_cast<uint8_t *>(canvas.data()), updateType);
-    if (fullDue) {
+    scheduler.started(kind);
+    if (kind == RefreshKind::FULL)
         lastFullAt = now;
-        fastSinceFull = 0;
-    } else {
-        ++fastSinceFull;
-    }
     hasPreviousFrame = true;
     return 10;
 }
 
 } // namespace TessaUI
+#endif

@@ -1,5 +1,6 @@
 #pragma once
 
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "mesh/Channels.h"
 #include <array>
 #include <deque>
@@ -8,8 +9,7 @@
 namespace TessaUI
 {
 
-struct ChatMessage
-{
+struct ChatMessage {
     uint32_t packetId = 0;
     std::string senderLong;
     std::string senderShort;
@@ -33,3 +33,4 @@ class ChatStore
 };
 
 } // namespace TessaUI
+#endif

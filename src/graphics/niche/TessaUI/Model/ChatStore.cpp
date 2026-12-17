@@ -1,3 +1,4 @@
+#ifdef MESHTASTIC_INCLUDE_NICHE_GRAPHICS
 #include "ChatStore.h"
 
 namespace TessaUI
@@ -33,3 +34,4 @@ void ChatStore::markRead(ChannelIndex channel)
 }
 
 } // namespace TessaUI
+#endif
