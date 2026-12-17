@@ -1,0 +1,2 @@
+# T9 dictionary generator (tools/tessa/gen_t9_dict.py)
+wordfreq==3.1.1
