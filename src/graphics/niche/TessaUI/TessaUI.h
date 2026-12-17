@@ -39,7 +39,8 @@ class UI : private concurrency::OSThread
     void drawPicker();
     void drawSuggestions();
     void drawScrollbar(int16_t x, int16_t y, int16_t height, size_t first, size_t visible, size_t total);
-    void drawOverlay(int16_t anchorX, const std::vector<std::string> &rows, int highlightRow, size_t first, size_t total);
+    void drawOverlay(const std::vector<std::string> &rows, int highlightRow, const std::string &bottom, bool bottomSelected,
+                     size_t fromTop, size_t total);
     int beforeDeepSleep(void *unused);
     void drawInfo();
     void drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused);
@@ -68,7 +69,10 @@ class UI : private concurrency::OSThread
     static constexpr uint32_t IdleTimeoutMs = 60 * 1000;
     static constexpr int16_t SmallLine = 12;   // 6 pt font line spacing
     static constexpr int16_t SmallAscent = 8;  // 6 pt font cap height
-    static constexpr int16_t OverlayRow = 14;
+    static constexpr int16_t OverlayRow = 16;
+    size_t t9First = 0;      // T9 overlay: first list entry above the bottom row
+    size_t pickerFirst = 0;  // Letter picker: entry in the lowest row
+    bool pickerOpen = false;
     CallbackObserver<UI, void *> deepSleepObserver = CallbackObserver<UI, void *>(this, &UI::beforeDeepSleep);
     bool dirty = true;
     bool bootLogo = true;

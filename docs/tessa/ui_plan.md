@@ -181,7 +181,7 @@ After a send: clear the draft, append the message as own with ACK pending, then 
 These override the earlier sections where they differ:
 - **Basic POC dropped**: only the T9 firmware continues. The letter picker stays: turn the wheel in the empty text field, pick letters/symbols for one word, `space` ends the word. While picking, no prediction runs; any keypad key starts T9.
 - **T9 default**: the most likely word is the default; it is shown inline in the text field at its final position and updates with every key. The typed digits are the entry directly above it. Without a word match, the digits are the default.
-- **Overlay**: anchored at the active word, sits above the text field, width follows the longest visible entry.
+- **Overlay** (as in `concept_fotos/T9_text_input.png`): anchored at the active word and reaching down into the text field. Its bottom row is the active word in **bold** (T9: the most likely word; picker: the word so far + the highlighted character). Width follows the longest visible entry plus padding. The selection frame moves within the list; the list scrolls once the frame reaches the second-outermost row, so the outermost rows are only selectable at the list ends; scrolling past an end wraps.
 - **Black and white only**: no dithering. Scrollbars are a 1 px line with a thick black thumb.
 - **Fonts**: 6 pt everywhere (sender in faux bold), padding inside message bubbles.
 - **Info box**: battery % and GPS only. The text field shows "send message to <channel>" while not active.

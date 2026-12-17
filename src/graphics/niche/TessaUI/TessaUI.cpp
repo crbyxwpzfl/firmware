@@ -240,37 +240,58 @@ void UI::drawInput()
     canvas.text(textX, inputBaseline, committed, false, true);
     // measure() ignores trailing spaces, so measure up to a marker
     activeWordX = static_cast<int16_t>(textX + canvas.measure(committed + "|", true) - canvas.measure("|", true));
+    // In the picker and in T9 the active word is the bottom row of the overlay
+    if (controller.state() == ScreenState::PICK_LETTER || controller.state() == ScreenState::T9)
+        return;
     canvas.text(activeWordX, inputBaseline, word, false, true);
     cursorX = static_cast<int16_t>(activeWordX + canvas.measure(word + "|", true) - canvas.measure("|", true) + 1);
-    if (controller.state() != ScreenState::T9)
-        canvas.drawLine(cursorX, inputBaseline - SmallAscent - 2, cursorX, inputBaseline + 2, Canvas::Black);
+    canvas.drawLine(cursorX, inputBaseline - SmallAscent - 2, cursorX, inputBaseline + 2, Canvas::Black);
 }
 
-// List above the text field, left edge aligned with the active word; rows[0] sits directly above the text field
-void UI::drawOverlay(int16_t anchorX, const std::vector<std::string> &rows, int highlightRow, size_t first, size_t total)
+// Linear list window: the selection frame moves freely, the list scrolls once the frame would reach the outermost
+// visible row, so the first/last row is only selectable at the list ends. Returns the index shown in row 0 (bottom).
+static size_t scrollWindow(size_t first, size_t selected, size_t count, size_t shown)
 {
-    if (rows.empty())
-        return;
-    constexpr int16_t padX = 5;
+    if (count <= shown)
+        return 0;
+    if (selected < first + 1)
+        first = selected > 0 ? selected - 1 : 0;
+    else if (selected > first + shown - 2)
+        first = selected + 2 - shown;
+    return std::min(first, count - shown);
+}
+
+// Overlay as in concept_fotos/T9_text_input.png: list rows above, the bottom row is the active word in the text field
+void UI::drawOverlay(const std::vector<std::string> &rows, int highlightRow, const std::string &bottom, bool bottomSelected,
+                     size_t fromTop, size_t total)
+{
+    constexpr int16_t padX = 10;
     const bool scrollable = total > rows.size();
-    size_t widest = 0;
+    size_t widest = canvas.measure(bottom, true) + 1;
     for (const auto &row : rows)
         widest = std::max(widest, canvas.measure(row, true));
-    const int16_t width = static_cast<int16_t>(std::max<size_t>(30, widest + 2 * padX + (scrollable ? 8 : 0)));
-    const int16_t x = std::max<int16_t>(2, std::min<int16_t>(anchorX - padX, Canvas::Width - 2 - width));
-    const int16_t bottom = Layout::Input.y;
-    const int16_t top = static_cast<int16_t>(bottom - rows.size() * OverlayRow - 4);
-    canvas.fillRoundRect(x, top, width, bottom - top + 1, 5, Canvas::White);
-    canvas.drawRoundRect(x, top, width, bottom - top + 1, 5, Canvas::Black);
+    const int16_t width = static_cast<int16_t>(std::max<size_t>(70, widest + 2 * padX + (scrollable ? 10 : 0)));
+    const int16_t x = std::max<int16_t>(2, std::min<int16_t>(activeWordX - padX, Canvas::Width - 2 - width));
+    const int16_t bottomRowTop = inputBaseline - SmallAscent - 5;
+    const int16_t frameBottom = Layout::Input.y + Layout::Input.height - 1;
+    const int16_t top = static_cast<int16_t>(bottomRowTop - rows.size() * OverlayRow - 6);
+    canvas.fillRoundRect(x, top, width, frameBottom - top + 1, 6, Canvas::White);
+    canvas.drawRoundRect(x, top, width, frameBottom - top + 1, 6, Canvas::Black);
+    auto frame = [&](int16_t rowTop, const std::string &text, bool bold) {
+        const int16_t textWidth = static_cast<int16_t>(canvas.measure(text, true) + (bold ? 1 : 0));
+        canvas.drawRoundRect(x + padX - 5, rowTop, textWidth + 11, OverlayRow, 4, Canvas::Black);
+    };
     for (size_t row = 0; row < rows.size(); ++row) {
-        const int16_t rowTop = static_cast<int16_t>(bottom - 2 - (row + 1) * OverlayRow);
+        const int16_t rowTop = static_cast<int16_t>(bottomRowTop - 4 - (row + 1) * OverlayRow);
         if (static_cast<int>(row) == highlightRow)
-            canvas.drawRoundRect(x + 2, rowTop, width - 4 - (scrollable ? 8 : 0), OverlayRow, 4, Canvas::Black);
+            frame(rowTop, rows[row], false);
         canvas.text(x + padX, rowTop + OverlayRow - 4, rows[row], false, true);
     }
-    // first = number of entries visually above the shown rows (row 0 is at the bottom)
+    canvas.text(x + padX, inputBaseline, bottom, true, true);
+    if (bottomSelected)
+        frame(bottomRowTop, bottom, true);
     if (scrollable)
-        drawScrollbar(x + width - 8, top + 3, bottom - top - 5, first, rows.size(), total);
+        drawScrollbar(x + width - 10, top + 6, bottomRowTop - top - 10, fromTop, rows.size(), total);
 }
 
 static std::string overlayLabel(const std::string &text)
@@ -284,20 +305,35 @@ static std::string overlayLabel(const std::string &text)
 
 void UI::drawPicker()
 {
-    if (controller.state() != ScreenState::PICK_LETTER)
+    if (controller.state() != ScreenState::PICK_LETTER) {
+        pickerOpen = false;
         return;
+    }
     const auto &entries = letterPickerEntries();
     constexpr size_t rowsShown = 7;
     const size_t count = entries.size();
     const size_t selected = controller.pickerIndex();
-    // Selected entry in the middle row; the list wraps around
+    // Circular list: same margin rule as scrollWindow, wrapping around
+    size_t offset = (selected + count - pickerFirst) % count;
+    if (!pickerOpen || offset == 0 || offset > count / 2)
+        pickerFirst = (selected + count - 1) % count;
+    else if (offset > rowsShown - 2)
+        pickerFirst = (selected + count - (rowsShown - 2)) % count;
+    pickerOpen = true;
+    offset = (selected + count - pickerFirst) % count;
     std::vector<std::string> rows;
     for (size_t row = 0; row < rowsShown; ++row)
-        rows.push_back(overlayLabel(entries[(selected + count + row - rowsShown / 2) % count]));
-    drawOverlay(cursorX, rows, rowsShown / 2, count - std::min(count, selected + rowsShown / 2 + 1), count);
+        rows.push_back(overlayLabel(entries[(pickerFirst + row) % count]));
+    // Bottom row: the word so far plus the highlighted character as a preview
+    std::string bottom = controller.activeText();
+    const std::string &entry = entries[selected];
+    if (entry.size() == 1 && entry != " ")
+        bottom += entry;
+    const size_t fromTop = count - std::min(count, pickerFirst + rowsShown);
+    drawOverlay(rows, static_cast<int>(offset), bottom, false, fromTop, count);
 }
 
-// T9: entry 0 (the most likely word) is shown inline in the text field, the other entries are listed above it
+// T9: entry 0 (the most likely word) is the bold bottom row in the text field, the other entries are listed above it
 void UI::drawSuggestions()
 {
     if (controller.state() != ScreenState::T9)
@@ -306,22 +342,19 @@ void UI::drawSuggestions()
     if (list.empty())
         return;
     const size_t selected = controller.suggestionIndex();
-    const int16_t wordWidth = static_cast<int16_t>(canvas.measure(list.front().text, true));
-    if (selected == 0)
-        canvas.drawRoundRect(activeWordX - 3, inputBaseline - SmallAscent - 4, wordWidth + 7, OverlayRow, 4, Canvas::Black);
-    if (list.size() < 2)
-        return;
-    constexpr size_t rowsShown = 8;
+    constexpr size_t rowsShown = 7;
     const size_t above = list.size() - 1;
     const size_t shown = std::min(rowsShown, above);
-    size_t first = 1;
-    if (selected >= first + shown)
-        first = selected - shown + 1;
+    // Window over entries 1..n-1 (index 0 of "above" is list entry 1)
+    if (selected == 0)
+        t9First = 0;
+    else
+        t9First = scrollWindow(t9First, selected - 1, above, shown);
     std::vector<std::string> rows;
     for (size_t i = 0; i < shown; ++i)
-        rows.push_back(overlayLabel(list[first + i].text));
-    const int highlight = selected >= first && selected < first + shown ? static_cast<int>(selected - first) : -1;
-    drawOverlay(activeWordX, rows, highlight, above - shown - (first - 1), above);
+        rows.push_back(overlayLabel(list[1 + t9First + i].text));
+    const int highlight = selected > 0 ? static_cast<int>(selected - 1 - t9First) : -1;
+    drawOverlay(rows, highlight, list.front().text, selected == 0, above - shown - t9First, above);
 }
 
 void UI::drawInfo()
