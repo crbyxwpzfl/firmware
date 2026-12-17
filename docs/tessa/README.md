@@ -19,7 +19,7 @@ All hardware is wired and tested. The current work is a custom e-paper UI. **Sta
 | MCU + LoRa | [RAK3312](https://docs.rakwireless.com/product-categories/wisblock/rak3312/overview/) (ESP32-S3, SX1262, 16 MB flash, 8 MB PSRAM) | CPU slot |
 | GNSS | [RAK12501](https://docs.rakwireless.com/product-categories/wisblock/rak12501/overview/) (L76K) | **slot F** (UART1 only reaches slot F) |
 | Buzzer | [RAK18001](https://docs.rakwireless.com/product-categories/wisblock/rak18001/overview/) | slot A |
-| Keypad | [RAK14004](https://docs.rakwireless.com/product-categories/wisblock/rak14004/overview/) + [RAK14009](https://docs.rakwireless.com/product-categories/wisblock/rak14009/overview/) 3×3 | IO slot; **R4/R5/R6/R9 removed**. In the case the RAK14009 is **rotated 90° left (FPC on the left)**, so the physical layout is K3 K7 K11 / K2 K6 K10 / K1 K5 K9 (see `KEYPAD_ROTATION_CCW` in input_test) |
+| Keypad | [RAK14004](https://docs.rakwireless.com/product-categories/wisblock/rak14004/overview/) + [RAK14009](https://docs.rakwireless.com/product-categories/wisblock/rak14009/overview/) 3×3 | IO slot; **R4/R5/R6/R9 removed**. In the case the RAK14009 is **rotated 90° right**, so the physical layout is **K9 K5 K1 / K10 K6 K2 / K11 K7 K3** (verified on hardware with the UI POC; `KEYPAD_ROTATION_CCW = 3` in input_test) |
 | Display | [WeAct 4.2" B/W e-paper](https://github.com/WeActStudio/WeActStudio.EpaperModule) (panel HINK-E042A87, SSD1683, 400×300) | wired to J15/J10 |
 | Battery | 1S Li-ion, JST PH 2.0 | rechargeable connector, slide switch = on/off |
 
