@@ -51,6 +51,8 @@ class UI : private concurrency::OSThread
     bool dirty = true;
     bool bootLogo = true;
     bool bootLogoSent = false;
+    uint32_t bootLogoShownAt = 0;
+    static constexpr uint32_t BootLogoHoldMs = 1500;
     bool gpsFix = false;
     uint8_t batteryPercent = 0;
 };

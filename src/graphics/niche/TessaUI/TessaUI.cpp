@@ -111,12 +111,17 @@ void UI::drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused)
 void UI::drawBootLogo()
 {
     canvas.clear();
-    constexpr int16_t square = 34;
-    constexpr int16_t radius = 8;
-    constexpr int16_t positions[8][2] = {{162, 104}, {228, 104}, {132, 148}, {198, 148},
-                                         {264, 148}, {104, 192}, {170, 192}, {296, 192}};
+    // Geometry of the 8 rounded squares in docs/tessa/logo.svg (viewBox 719.6 x 395.1), scaled to 300 px wide
+    constexpr float logoWidth = 719.6f, logoHeight = 395.1f, squareWidth = 106.1f, squareHeight = 100.8f, radius = 25.2f;
+    constexpr float scale = 300.0f / logoWidth;
+    constexpr float positions[8][2] = {{195.3f, 10.0f},  {100.7f, 134.5f}, {10.0f, 277.4f},  {420.9f, 12.7f},
+                                       {321.9f, 156.5f}, {251.8f, 284.3f}, {517.2f, 154.1f}, {603.5f, 280.2f}};
+    const int16_t offsetX = static_cast<int16_t>((Canvas::Width - logoWidth * scale) / 2);
+    const int16_t offsetY = static_cast<int16_t>((Canvas::Height - logoHeight * scale) / 2);
     for (const auto &position : positions)
-        canvas.fillRoundRect(position[0], position[1], square, square, radius, Canvas::Black);
+        canvas.fillRoundRect(offsetX + static_cast<int16_t>(position[0] * scale), offsetY + static_cast<int16_t>(position[1] * scale),
+                             static_cast<int16_t>(squareWidth * scale), static_cast<int16_t>(squareHeight * scale),
+                             static_cast<int16_t>(radius * scale), Canvas::Black);
 }
 
 void UI::drawMessages()
@@ -233,9 +238,15 @@ int32_t UI::runOnce()
     }
 
     if (bootLogoSent && !display.busy()) {
-        bootLogo = false;
-        bootLogoSent = false;
-        dirty = true;
+        if (!bootLogoShownAt)
+            bootLogoShownAt = now ? now : 1;
+        if (!Throttle::isWithinTimespanMs(bootLogoShownAt, BootLogoHoldMs)) {
+            bootLogo = false;
+            bootLogoSent = false;
+            dirty = true;
+        } else {
+            return 20;
+        }
     }
     if (!display.ready() || display.busy())
         return 10;

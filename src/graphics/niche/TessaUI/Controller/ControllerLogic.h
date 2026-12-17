@@ -145,10 +145,9 @@ class Controller
         } else {
             text += entry;
         }
-        if (!action.exitPicker) {
+        // The highlight stays on the applied entry: neighbouring letters and repeated del need fewer detents
+        if (!action.exitPicker)
             currentState = ScreenState::PICK_LETTER;
-            selectedEntry = 0;
-        }
         return action;
     }
 
