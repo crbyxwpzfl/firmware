@@ -149,7 +149,7 @@ int32_t ExternalNotificationModule::runOnce()
                 rtttl::play();
             } else if (isNagging && (nagCycleCutoff >= millis())) {
                 // start the song again if we have time left
-                rtttl::begin(config.device.buzzer_gpio, rtttlConfig.ringtone);
+                rtttl::begin(config.device.buzzer_gpio, buzzerSafeRtttl(rtttlConfig.ringtone));
             }
             // we need fast updates to play the RTTTL
             delay = EXT_NOTIFICATION_FAST_THREAD_MS;
@@ -448,7 +448,7 @@ ProcessMessage ExternalNotificationModule::handleReceived(const meshtastic_MeshP
                         audioThread->beginRttl(rtttlConfig.ringtone, strlen_P(rtttlConfig.ringtone));
 #endif
                     } else if (moduleConfig.external_notification.use_pwm) {
-                        rtttl::begin(config.device.buzzer_gpio, rtttlConfig.ringtone);
+                        rtttl::begin(config.device.buzzer_gpio, buzzerSafeRtttl(rtttlConfig.ringtone));
                     } else {
                         setExternalState(2, true);
                     }

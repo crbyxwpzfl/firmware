@@ -99,6 +99,64 @@ void playTonesRTTTL(const ToneDuration *tone_durations, int size)
 }
 #endif
 
+#ifdef BUZZER_MIN_FREQ_HZ
+// Magnetic transducers (e.g. MLT-5020: 12 ohm coil, 4 kHz resonance) draw several hundred mA at low
+// frequencies and can brown out the board. Raise each tone by whole octaves (keeps the melody) and keep
+// pauses silent instead of driving a 1 Hz "tone".
+static int buzzerFrequency(int hz)
+{
+    if (hz <= NOTE_SILENT)
+        return 0;
+    while (hz < BUZZER_MIN_FREQ_HZ)
+        hz *= 2;
+    return hz;
+}
+#else
+static int buzzerFrequency(int hz)
+{
+    return hz;
+}
+#endif
+
+const char *buzzerSafeRtttl(const char *rtttl)
+{
+#ifndef BUZZER_MIN_FREQ_HZ
+    return rtttl;
+#else
+    // Play every note in octave 7 (2093-3951 Hz, the highest octave NonBlockingRTTTL supports).
+    // The header is rebuilt as "d=,o=,b=" because the library only parses that order.
+    static char out[232];
+    const char *c1 = strchr(rtttl, ':');
+    const char *c2 = c1 ? strchr(c1 + 1, ':') : nullptr;
+    if (!c2)
+        return rtttl;
+    int dur = 4, bpm = 63;
+    for (const char *p = c1 + 1; p < c2; p++) {
+        if ((p[0] == 'd' || p[0] == 'b') && p[1] == '=') {
+            int v = atoi(p + 2);
+            if (v > 0)
+                (p[0] == 'd' ? dur : bpm) = v;
+        }
+    }
+    int n = snprintf(out, sizeof(out), "%.*s:d=%d,o=7,b=%d:", (int)(c1 - rtttl), rtttl, dur, bpm);
+    if (n < 0 || n >= (int)sizeof(out))
+        return rtttl;
+    bool afterNote = false;
+    for (const char *p = c2 + 1; *p && n < (int)sizeof(out) - 1; p++) {
+        char ch = tolower((unsigned char)*p);
+        if (ch == ',')
+            afterNote = false;
+        else if ((ch >= 'a' && ch <= 'g') || ch == 'h' || ch == 'p')
+            afterNote = true;
+        else if (afterNote && isdigit((unsigned char)ch))
+            continue; // drop the explicit octave
+        out[n++] = *p;
+    }
+    out[n] = '\0';
+    return out;
+#endif
+}
+
 void playTones(const ToneDuration *tone_durations, int size)
 {
     if (config.device.buzzer_mode == meshtastic_Config_DeviceConfig_BuzzerMode_DISABLED ||
@@ -119,7 +177,9 @@ void playTones(const ToneDuration *tone_durations, int size)
     if (config.device.buzzer_gpio) {
         for (int i = 0; i < size; i++) {
             const auto &tone_duration = tone_durations[i];
-            tone(config.device.buzzer_gpio, tone_duration.frequency_khz, tone_duration.duration_ms);
+            int frequency = buzzerFrequency(tone_duration.frequency_khz);
+            if (frequency)
+                tone(config.device.buzzer_gpio, frequency, tone_duration.duration_ms);
             // to distinguish the notes, set a minimum time between them.
             delay(1.3 * tone_duration.duration_ms);
         }
