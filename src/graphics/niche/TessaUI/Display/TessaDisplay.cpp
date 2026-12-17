@@ -53,12 +53,17 @@ bool TessaDisplay::ready()
     case InitStage::SOFT_RESET:
         if (Throttle::isWithinTimespanMs(initStageAt, 10))
             return false;
-        if (digitalRead(pin_busy) == HIGH)
-            return false;
+        if (digitalRead(pin_busy) == HIGH) {
+            if (Throttle::isWithinTimespanMs(initStageAt, 2000))
+                return false;
+            // Don't block the UI forever: the first update resets the panel again and reports a failure if it is still stuck
+            LOG_WARN("[epd] BUSY still HIGH 2 s after reset, continuing");
+        }
         initStage = InitStage::READY;
         return true;
     case InitStage::READY:
-        return digitalRead(pin_busy) == LOW;
+        // Not the BUSY pin: the panel sleeps between updates and then holds BUSY HIGH
+        return !busy();
     }
     return false;
 }
@@ -66,7 +71,17 @@ bool TessaDisplay::ready()
 void TessaDisplay::update(uint8_t *imageData, UpdateTypes type)
 {
     updateStartedAt = millis();
+    updatePending = true;
+    lastUpdateOk = false;
     HINK_E042A87::update(imageData, type);
+}
+
+bool TessaDisplay::takeFailure()
+{
+    if (!updatePending || busy())
+        return false;
+    updatePending = false;
+    return !lastUpdateOk;
 }
 
 void TessaDisplay::detachFromUpdate()
@@ -76,11 +91,9 @@ void TessaDisplay::detachFromUpdate()
 
 void TessaDisplay::finalizeUpdate()
 {
-    if (updateType != FULL) {
-        writeNewImage();
-        writeOldImage();
-        sendCommand(0x7F);
-    }
+    // Stock behaviour: sync the "old image" RAM for the next FAST update, then put the panel into deep sleep
+    HINK_E042A87::finalizeUpdate();
+    lastUpdateOk = true;
     LOG_INFO("[epd] %s refresh: %lu ms", updateType == FULL ? "FULL" : "FAST",
              static_cast<unsigned long>(millis() - updateStartedAt));
 }

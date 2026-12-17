@@ -13,10 +13,11 @@ class TessaDisplay : public NicheGraphics::Drivers::HINK_E042A87
     void begin(SPIClass *spi, uint8_t pinDc, uint8_t pinCs, uint8_t pinBusy, uint8_t pinReset = -1) override;
     bool ready();
     void update(uint8_t *imageData, UpdateTypes type) override;
+    bool takeFailure(); // True once after an update that did not complete (BUSY timeout)
 
   protected:
-    void reset() override {}
-    void wait(uint32_t timeout = 1000) override { (void)timeout; }
+    // Uses the stock SSD16XX reset() and wait(): every update starts with a hardware reset (about 25 ms, blocking),
+    // which also recovers a panel that latched with BUSY stuck HIGH.
     void detachFromUpdate() override;
     void finalizeUpdate() override;
 
@@ -25,6 +26,8 @@ class TessaDisplay : public NicheGraphics::Drivers::HINK_E042A87
     InitStage initStage = InitStage::RESET_LOW;
     uint32_t initStageAt = 0;
     uint32_t updateStartedAt = 0;
+    bool updatePending = false;
+    bool lastUpdateOk = false;
 };
 
 } // namespace TessaUI

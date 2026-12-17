@@ -237,6 +237,13 @@ int32_t UI::runOnce()
         dirty = true;
     }
 
+    if (display.takeFailure()) {
+        LOG_WARN("[epd] update failed, panel will be reset and redrawn with a FULL refresh");
+        forceFull = true;
+        hasPreviousFrame = false;
+        dirty = true;
+        bootLogoSent = false; // bootLogo stays set if the logo was the failed update, so it is sent again
+    }
     if (bootLogoSent && !display.busy()) {
         if (!bootLogoShownAt)
             bootLogoShownAt = now ? now : 1;
@@ -270,7 +277,8 @@ int32_t UI::runOnce()
         return 10;
     memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
 
-    const RefreshKind kind = scheduler.next(now, lastFullAt, lastUiActivityAt);
+    const RefreshKind kind = forceFull ? RefreshKind::FULL : scheduler.next(now, lastFullAt, lastUiActivityAt);
+    forceFull = false;
     const auto updateType = kind == RefreshKind::FULL ? NicheGraphics::Drivers::EInk::FULL : NicheGraphics::Drivers::EInk::FAST;
     display.update(const_cast<uint8_t *>(canvas.data()), updateType);
     scheduler.started(kind);

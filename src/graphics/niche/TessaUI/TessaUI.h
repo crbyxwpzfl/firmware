@@ -48,6 +48,7 @@ class UI : private concurrency::OSThread
     uint32_t lastFullAt = 0;
     uint32_t lastUiActivityAt = 0;
     bool hasPreviousFrame = false;
+    bool forceFull = false;
     bool dirty = true;
     bool bootLogo = true;
     bool bootLogoSent = false;
