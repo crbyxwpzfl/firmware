@@ -16,7 +16,7 @@ static size_t measure(const std::string &text, void *)
 
 static void test_logical_key_rotation()
 {
-    const int physical[] = {3, 7, 11, 2, 6, 10, 1, 5, 9};
+    const int physical[] = {9, 5, 1, 10, 6, 2, 11, 7, 3};
     for (int i = 0; i < 9; ++i)
         TEST_ASSERT_EQUAL_INT(i + 1, logicalKeyForPhysical(physical[i]));
     TEST_ASSERT_EQUAL_INT(0, logicalKeyForPhysical(4));

@@ -20,8 +20,8 @@ constexpr uint8_t KEYPAD_ADDR = 0x5F;
 
 constexpr int STEPS_PER_DETENT = 4; // EC11: usually 4 quadrature steps per click; use 2 if one click counts double
 // Keypad orientation in the case, in 90 degree steps counter-clockwise from the unrotated layout
-// (K1 K2 K3 / K5 K6 K7 / K9 K10 K11 from top-left). TESSA: rotated 90 degrees left, FPC connector on the left.
-constexpr int KEYPAD_ROTATION_CCW = 1;
+// (K1 K2 K3 / K5 K6 K7 / K9 K10 K11 from top-left). TESSA: rotated 90 degrees right (verified on hardware).
+constexpr int KEYPAD_ROTATION_CCW = 3;
 constexpr uint32_t DEBOUNCE_MS = 25;
 constexpr uint32_t KEYPAD_POLL_MS = 40;
 constexpr uint32_t KEYPAD_RETRY_MS = 2000;

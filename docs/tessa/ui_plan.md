@@ -176,9 +176,9 @@ After a send: clear the draft, append the message as own with ACK pending, then 
 | Dictionary license | wordfreq data is CC BY-SA 4.0 (one-way compatible with GPL-3.0); keep the attribution file |
 | Meshtastic I2C scan still detects the RAK14004 (`kb_model`) | Harmless: kbI2cBase is excluded with InputBroker. Check in M0 that no other module polls 0x5F. |
 
-### Keypad mapping to verify in M0
-Case layout from the README (RAK14009 rotated 90° CCW): `K3 K7 K11 / K2 K6 K10 / K1 K5 K9`. That gives:
+### Keypad mapping (verified on hardware)
+The RAK14009 is rotated 90° right in the case: physical layout `K9 K5 K1 / K10 K6 K2 / K11 K7 K3`. The first guess (90° left) was 180° off: 3 registered as 7, and ▲/▼ were swapped.
 
-| Physical | K3 | K7 | K11 | K2 | K6 | K10 | K1 | K5 | K9 |
-|----------|----|----|-----|----|----|-----|----|----|----|
+| Physical | K9 | K5 | K1 | K10 | K6 | K2 | K11 | K7 | K3 |
+|----------|----|----|----|-----|----|----|-----|----|----|
 | Logical key | 1 ABC | 2 DEF ▲ | 3 GHI | 4 JKL ◀ | 5 MNO ● | 6 PQRS ▶ | 7 TUV | 8 8/0 ▼ | 9 WXYZ |
