@@ -13,6 +13,8 @@ namespace
 
 bool validWord(const std::string &word)
 {
+    if (word.size() > T9UserDict::MAX_WORD_BYTES)
+        return false;
     bool hasLetter = false;
     for (unsigned char character : word) {
         if ((character >= 'A' && character <= 'Z') || (character >= 'a' && character <= 'z')) {

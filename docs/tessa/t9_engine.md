@@ -25,9 +25,10 @@ remain out of scope for M6a.
   the reopened digits, suggestion list, and highlighted index. Raw tokens
   reopen as `[text, del, exit]`. Repeated deletion clears the draft.
 - `T9UserDict::learn(word)` validates and learns non-dictionary ASCII words;
-  call `save()` after learning when persistence is desired. Call `load()` at
-  startup. `T9UserDictStorage` is the small load/save-lines interface. The
-  ESP32 adapter stores the list at `/tessa/userdict.txt` in LittleFS.
+  words are limited to 200 bytes to fit the line-based storage format. Call
+  `save()` after learning when persistence is desired and `load()` at startup.
+  `T9UserDictStorage` is the small load/save-lines interface. The ESP32
+  adapter stores the list at `/tessa/userdict.txt` in LittleFS.
 
 ## Generated dictionary format
 
@@ -68,12 +69,12 @@ The native test includes a micro-benchmark of 1,000 `suggest("2")` calls and
 the standalone benchmark prints elapsed host time:
 
 ```sh
-g++ -std=c++17 tools/tessa/bench_t9.cpp -o /tmp/bench_t9
+g++ -std=c++17 -O2 tools/tessa/bench_t9.cpp -o /tmp/bench_t9
 /tmp/bench_t9
 ```
 
-Measured on the native host: **2,390 μs per 1,000 calls** (about 2.39 μs per
-call with `-O2`). This is a host baseline, not an ESP32-S3 timing result.
+Measured on the native host: **24,483 μs per 10,000 calls** (about 2.45 μs
+per call with `-O2`). This is a host baseline, not an ESP32-S3 timing result.
 
 ## Deviations and open questions
 

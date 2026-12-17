@@ -14,7 +14,10 @@ bool T9Draft::pressKey(char digit)
 {
     if (digit < '1' || digit > '9')
         return false;
-    if (text().size() + 1 > byteLimit)
+    size_t currentBytes = text().size();
+    if (activeSet && !active.digits.empty())
+        currentBytes = committedText().size() + active.digits.size();
+    if (currentBytes + 1 > byteLimit)
         return false;
     if (activeSet && active.digits.empty())
         commitRawActive();

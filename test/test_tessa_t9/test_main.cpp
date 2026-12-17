@@ -190,6 +190,7 @@ void test_user_dictionary_learning_eviction_boost_and_storage()
     T9UserDict users(&storage);
     TEST_ASSERT_FALSE(users.learn("hello"));
     TEST_ASSERT_FALSE(users.learn("bad-word"));
+    TEST_ASSERT_FALSE(users.learn(std::string(T9UserDict::MAX_WORD_BYTES + 1, 'a')));
     TEST_ASSERT_TRUE(users.learn("Meshtastic"));
     const std::string code = codeForWord("Meshtastic");
     const std::vector<std::string> exact = users.exactMatches(code);

@@ -11,7 +11,7 @@ namespace
 {
 
 constexpr const char *USER_DICT_PATH = "/tessa/userdict.txt";
-constexpr size_t MAX_LINE_LENGTH = 200;
+constexpr size_t MAX_LINE_BUFFER = T9UserDict::MAX_WORD_BYTES + 1;
 
 } // namespace
 
@@ -27,22 +27,28 @@ bool T9UserDictStorageFS::load(std::vector<std::string> &lines)
         return false;
 
     std::string line;
+    bool tooLong = false;
+    auto addLine = [&]() {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (!tooLong && !line.empty() && line.size() <= T9UserDict::MAX_WORD_BYTES && lines.size() < T9UserDict::CAPACITY)
+            lines.push_back(line);
+        line.clear();
+        tooLong = false;
+    };
     while (file.available()) {
         const int character = file.read();
         if (character < 0)
             break;
         if (character == '\n') {
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-            if (!line.empty() && lines.size() < T9UserDict::CAPACITY)
-                lines.push_back(line);
-            line.clear();
-        } else if (line.size() < MAX_LINE_LENGTH) {
+            addLine();
+        } else if (line.size() < MAX_LINE_BUFFER) {
             line.push_back(static_cast<char>(character));
+        } else {
+            tooLong = true;
         }
     }
-    if (!line.empty() && lines.size() < T9UserDict::CAPACITY)
-        lines.push_back(line);
+    addLine();
     file.close();
     return true;
 #else
@@ -54,6 +60,10 @@ bool T9UserDictStorageFS::load(std::vector<std::string> &lines)
 bool T9UserDictStorageFS::save(const std::vector<std::string> &lines)
 {
 #ifdef FSCom
+    for (const std::string &line : lines) {
+        if (line.size() > T9UserDict::MAX_WORD_BYTES || line.find_first_of("\r\n") != std::string::npos)
+            return false;
+    }
     concurrency::LockGuard guard(spiLock);
     FSCom.mkdir("/tessa");
     auto file = FSCom.open(USER_DICT_PATH, FILE_O_WRITE);

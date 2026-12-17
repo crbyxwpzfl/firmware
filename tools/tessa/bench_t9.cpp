@@ -8,7 +8,7 @@ int main()
 {
     using namespace NicheGraphics::TessaUI::T9;
     T9Engine engine;
-    constexpr size_t iterations = 1000;
+    constexpr size_t iterations = 10000;
     size_t suggestionCount = 0;
     const auto start = std::chrono::steady_clock::now();
     for (size_t i = 0; i < iterations; ++i)

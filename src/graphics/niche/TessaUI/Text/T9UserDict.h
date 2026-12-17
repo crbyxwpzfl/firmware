@@ -19,6 +19,7 @@ class T9UserDict
 {
   public:
     static constexpr size_t CAPACITY = 500;
+    static constexpr size_t MAX_WORD_BYTES = 200;
 
     explicit T9UserDict(T9UserDictStorage *storage = nullptr);
 
