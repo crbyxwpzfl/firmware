@@ -1,0 +1,272 @@
+#include "TessaUI.h"
+
+#include "Controller/ControllerLogic.h"
+#include "PowerStatus.h"
+#include "Throttle.h"
+#include "configuration.h"
+#include "gps/GPS.h"
+#include "mesh/Channels.h"
+#include "mesh/NodeDB.h"
+#include "Model/TessaMeshModule.h"
+#include "variant.h"
+#include <algorithm>
+#include <cstring>
+
+namespace TessaUI
+{
+
+namespace
+{
+SPIClass tessaSpi(HSPI);
+}
+
+UI::UI() : OSThread("TessaUI")
+{
+    previousFrame.fill(0xFF);
+}
+
+UI &UI::instance()
+{
+    static UI ui;
+    return ui;
+}
+
+void UI::begin()
+{
+    auto &ui = instance();
+    ui.display.begin(&tessaSpi, PIN_EINK_DC, PIN_EINK_CS, PIN_EINK_BUSY, PIN_EINK_RES);
+    ui.input.begin();
+    ui.controller.setChannelCount(1);
+    ui.syncChannels();
+    ui.lastStatusAt = millis();
+    ui.lastFullAt = millis();
+    ui.lastUiActivityAt = millis();
+    ui.dirty = true;
+    ui.setIntervalFromNow(10);
+}
+
+void UI::addIncoming(ChannelIndex channel, const ChatMessage &message)
+{
+    auto &ui = instance();
+    ui.chat.add(channel, message);
+    ui.dirty = true;
+    ui.lastUiActivityAt = millis();
+}
+
+void UI::syncChannels()
+{
+    const size_t previousChannel = controller.channel();
+    channelIndices.clear();
+    for (ChannelIndex i = 0; i < channels.getNumChannels(); ++i)
+        if (channels.getByIndex(i).role != meshtastic_Channel_Role_DISABLED)
+            channelIndices.push_back(i);
+    if (channelIndices.empty())
+        channelIndices.push_back(channels.getPrimaryIndex());
+    controller.setChannelCount(channelIndices.size());
+    controller.setChannel(std::min(previousChannel, channelIndices.size() - 1));
+    chat.markRead(channelIndices[controller.channel()]);
+}
+
+void UI::updateStatus(uint32_t now)
+{
+    (void)now;
+    batteryPercent = powerStatus ? powerStatus->getBatteryChargePercent() : 0;
+    gpsFix = gps && gps->hasLock();
+}
+
+void UI::handleInputs()
+{
+    Input event;
+    while (input.next(event)) {
+        lastUiActivityAt = millis();
+        const size_t oldChannel = controller.channel();
+        const auto action = controller.handle(event, !chat.messages(channelIndices[oldChannel]).empty());
+        if (event.kind == InputKind::WHEEL && controller.state() == ScreenState::BROWSE) {
+            const size_t messageCount = chat.messages(channelIndices[controller.channel()]).size();
+            controller.setScroll(std::min(controller.scroll(), messageCount > 3 ? messageCount - 3 : 0));
+        }
+        if (controller.channel() != oldChannel) {
+            chat.markRead(channelIndices[controller.channel()]);
+            dirty = true;
+        }
+        dirty |= action.dirty;
+        if (action.send && controller.channel() < channelIndices.size()) {
+            if (TessaMeshModule::sendText(channelIndices[controller.channel()], controller.draft())) {
+                controller.sent();
+                dirty = true;
+            }
+        }
+    }
+}
+
+void UI::drawBorder(int16_t x, int16_t y, int16_t w, int16_t h, bool focused)
+{
+    const int thickness = focused ? 3 : 1;
+    for (int i = 0; i < thickness; ++i)
+        canvas.drawRoundRect(x + i, y + i, w - 2 * i, h - 2 * i, 8, Canvas::Black);
+}
+
+void UI::drawBootLogo()
+{
+    canvas.clear();
+    constexpr int16_t square = 34;
+    constexpr int16_t radius = 8;
+    constexpr int16_t positions[8][2] = {{162, 104}, {228, 104}, {132, 148}, {198, 148},
+                                         {264, 148}, {104, 192}, {170, 192}, {296, 192}};
+    for (const auto &position : positions)
+        canvas.fillRoundRect(position[0], position[1], square, square, radius, Canvas::Black);
+}
+
+void UI::drawMessages()
+{
+    drawBorder(3, 3, 394, 246, controller.state() == ScreenState::BROWSE);
+    if (config.lora.region == meshtastic_Config_LoRaConfig_RegionCode_UNSET) {
+        canvas.text(22, 38, "Set LoRa region in the Meshtastic app", true);
+        return;
+    }
+    if (channelIndices.empty())
+        return;
+    const auto &messages = chat.messages(channelIndices[controller.channel()]);
+    constexpr size_t visible = 3;
+    size_t end = messages.size() > controller.scroll() ? messages.size() - controller.scroll() : 0;
+    const size_t start = end > visible ? end - visible : 0;
+    int16_t bottom = 244;
+    while (end > start) {
+        const auto &message = messages[--end];
+        const std::string sender = message.senderShort.empty() ? message.senderLong
+                                                               : message.senderLong + " (" + message.senderShort + ")";
+        const std::string encoded = utf8ToWin1252(message.text);
+        auto lines = wrapWords(encoded, 330, [](const std::string &value, void *ctx) {
+            return static_cast<UI *>(ctx)->canvas.measureWin1252(value, true);
+        }, this);
+        if (lines.size() > 3)
+            lines.resize(3);
+        const int16_t height = static_cast<int16_t>(25 + lines.size() * 14);
+        const int16_t top = bottom - height;
+        canvas.fillRoundRect(12, top, 362, height - 4, 7, Canvas::White);
+        canvas.drawRoundRect(12, top, 362, height - 4, 7, Canvas::Black);
+        canvas.text(20, top + 12, sender, true, true);
+        int16_t baseline = top + 26;
+        for (const auto &line : lines) {
+            canvas.textWin1252(20, baseline, line, false, true);
+            baseline += 12;
+        }
+        bottom = top - 4;
+    }
+    if (messages.size() > visible) {
+        canvas.fillDither(382, 12, 8, 226, 1);
+        const int16_t thumbHeight = std::max<int16_t>(18, 226 * visible / messages.size());
+        const int16_t maxTravel = 226 - thumbHeight;
+        const int16_t travel = maxTravel * (messages.size() - std::min(messages.size(), controller.scroll()) - visible) /
+                               (messages.size() - visible);
+        canvas.fillRoundRect(382, 12 + travel, 8, thumbHeight, 4, Canvas::Black);
+    }
+}
+
+void UI::drawInput()
+{
+    drawBorder(3, 253, 300, 44, controller.state() != ScreenState::BROWSE);
+    canvas.text(12, 273, controller.draft());
+    if (controller.state() == ScreenState::EDIT || controller.state() == ScreenState::PICK_LETTER) {
+        const int16_t x = static_cast<int16_t>(12 + canvas.measure(controller.draft()));
+        canvas.drawLine(x, 259, x, 286, Canvas::Black);
+    }
+}
+
+void UI::drawPicker()
+{
+    if (controller.state() != ScreenState::PICK_LETTER)
+        return;
+    const auto &entries = letterPickerEntries();
+    const int16_t x = 14, y = 73, width = 168, rowHeight = 23;
+    const size_t count = entries.size();
+    const size_t first = (controller.pickerIndex() + count - 3) % count;
+    canvas.fillRoundRect(x, y, width, rowHeight * 7 + 34, 8, Canvas::White);
+    canvas.drawRoundRect(x, y, width, rowHeight * 7 + 34, 8, Canvas::Black);
+    for (size_t row = 0; row < 7; ++row) {
+        const size_t index = (first + row) % count;
+        const int16_t rowY = y + 5 + row * rowHeight;
+        if (index == controller.pickerIndex())
+            canvas.drawRoundRect(x + 4, rowY, width - 8, rowHeight, 5, Canvas::Black);
+        canvas.text(x + 12, rowY + 16, entries[index]);
+    }
+    canvas.text(x + 10, y + rowHeight * 7 + 27, controller.draft(), false, true);
+}
+
+void UI::drawInfo()
+{
+    canvas.fillDither(307, 253, 90, 44, 1);
+    drawBorder(307, 253, 90, 44, false);
+    canvas.text(313, 264, std::to_string(batteryPercent) + "%", false, true);
+    canvas.text(313, 276, gpsFix ? "GPS FIX" : "GPS NO FIX", false, true);
+    const std::string channelName = channelIndices.empty() ? "?" : channels.getName(channelIndices[controller.channel()]);
+    canvas.text(313, 289, "ch: " + channelName, false, true);
+}
+
+void UI::render()
+{
+    canvas.clear();
+    drawMessages();
+    drawInput();
+    drawInfo();
+    drawPicker();
+}
+
+int32_t UI::runOnce()
+{
+    handleInputs();
+    const uint32_t now = millis();
+    if (!Throttle::isWithinTimespanMs(lastStatusAt, 1000)) {
+        updateStatus(now);
+        lastStatusAt = now;
+        dirty = true;
+    }
+    if (!Throttle::isWithinTimespanMs(lastChannelSyncAt, 2000)) {
+        syncChannels();
+        lastChannelSyncAt = now;
+        dirty = true;
+    }
+
+    if (bootLogoSent && !display.busy()) {
+        bootLogo = false;
+        bootLogoSent = false;
+        dirty = true;
+    }
+    if (!display.ready() || display.busy())
+        return 10;
+
+    if (bootLogo) {
+        drawBootLogo();
+        display.update(const_cast<uint8_t *>(canvas.data()), NicheGraphics::Drivers::EInk::FULL);
+        bootLogoSent = true;
+        lastFullAt = now;
+        fastSinceFull = 0;
+        memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
+        hasPreviousFrame = true;
+        return 10;
+    }
+    if (!dirty)
+        return 10;
+
+    render();
+    dirty = false;
+    if (hasPreviousFrame && memcmp(previousFrame.data(), canvas.data(), previousFrame.size()) == 0)
+        return 10;
+    memcpy(previousFrame.data(), canvas.data(), previousFrame.size());
+
+    const bool fullDue = fastSinceFull >= 19 ||
+                         (!Throttle::isWithinTimespanMs(lastFullAt, 60000) && fastSinceFull >= 5 &&
+                          !Throttle::isWithinTimespanMs(lastUiActivityAt, 60000));
+    const auto updateType = fullDue ? NicheGraphics::Drivers::EInk::FULL : NicheGraphics::Drivers::EInk::FAST;
+    display.update(const_cast<uint8_t *>(canvas.data()), updateType);
+    if (fullDue) {
+        lastFullAt = now;
+        fastSinceFull = 0;
+    } else {
+        ++fastSinceFull;
+    }
+    hasPreviousFrame = true;
+    return 10;
+}
+
+} // namespace TessaUI
