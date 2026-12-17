@@ -1,0 +1,44 @@
+name: Copilot Setup Steps
+
+# Prepares the environment for the Copilot cloud agent (TESSA fork).
+# Runs automatically when this file changes, and manually from the Actions tab.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+permissions:
+  contents: read
+
+jobs:
+  # The job MUST be called `copilot-setup-steps` to be picked up by Copilot.
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 59
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # Same toolchain as upstream CI: PlatformIO plus the libraries for native builds
+      - name: Setup native build environment
+        uses: ./.github/actions/setup-native
+
+      # The agent's firewall does not allow the PlatformIO registry, so everything is fetched here (setup steps are not firewalled)
+      - name: Pre-fetch and build rak3312_tessa
+        run: |
+          pio pkg install -e rak3312_tessa
+          # GFX_Root is needed by the TESSA UI (same pin as the [inkhud] section in src/graphics/niche/InkHUD/PlatformioConfig.ini)
+          pio pkg install -e rak3312_tessa --no-save -l "https://github.com/ZinggJM/GFX_Root/archive/3195764e352a0d2567c8d277ac408ca7293a99b0.zip"
+          pio run -e rak3312_tessa
+
+      - name: Pre-fetch and build native unit tests
+        run: platformio test -e coverage --without-testing
